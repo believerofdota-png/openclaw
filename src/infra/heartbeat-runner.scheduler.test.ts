@@ -414,6 +414,7 @@ describe("startHeartbeatRunner", () => {
   it("clamps oversized scheduler delays so heartbeats do not fire in a tight loop (#71414)", async () => {
     useFakeHeartbeatTime();
     const runSpy = vi.fn().mockResolvedValue({ status: "ran", durationMs: 1 });
+
     // 365d resolves to ~31_536_000_000 ms, well past Node setTimeout's
     // 2_147_483_647 ms cap. Without clamping, setTimeout would fire after
     // 1ms and re-arm in a tight loop, exhausting the runner.
@@ -426,6 +427,28 @@ describe("startHeartbeatRunner", () => {
     // (~24.85d). If the bug is present, runSpy gets called many times.
     await vi.advanceTimersByTimeAsync(60_000);
     expect(runSpy).not.toHaveBeenCalled();
+
+    runner.stop();
+  });
+
+  it("fires immediately when scheduleNext detects an overdue interval", async () => {
+    useFakeHeartbeatTime();
+
+    const runSpy = vi.fn().mockResolvedValue({ status: "ran", durationMs: 1 });
+    const runner = startDefaultRunner(runSpy);
+
+    // Advance the clock past the 30m interval WITHOUT firing timers,
+    // simulating App Nap / process suspension where the event loop was frozen.
+    vi.advanceTimersByTime(90 * 60_000);
+
+    // Trigger scheduleNext() via updateConfig — it will see nextDueMs is in the past
+    // and hit the delay === 0 overdue branch.
+    runner.updateConfig(heartbeatConfig());
+    await vi.advanceTimersByTimeAsync(1);
+
+    // The overdue detection should have fired a heartbeat immediately.
+    expect(runSpy).toHaveBeenCalled();
+
     runner.stop();
   });
 
