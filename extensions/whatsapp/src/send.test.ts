@@ -11,6 +11,8 @@ const hoisted = vi.hoisted(() => ({
   loadOutboundMediaFromUrl: vi.fn(),
   controllerListeners: new Map<string, ActiveWebListener>(),
   runFfmpeg: vi.fn(),
+  maybeShoarchiveOutboundPdf: vi.fn(async () => {}),
+  looksLikePdfArchiveCandidate: vi.fn(),
 }));
 const loadWebMediaMock = vi.fn();
 let sendMessageWhatsApp: typeof import("./send.js").sendMessageWhatsApp;
@@ -68,6 +70,11 @@ vi.mock("./text-runtime.js", async () => {
   };
 });
 
+vi.mock("./pdf-shoarchive.js", () => ({
+  looksLikePdfArchiveCandidate: hoisted.looksLikePdfArchiveCandidate,
+  maybeShoarchiveOutboundPdf: hoisted.maybeShoarchiveOutboundPdf,
+}));
+
 describe("web outbound", () => {
   const sendComposingTo = vi.fn(async () => {});
   const sendMessage = vi.fn(async () => ({ messageId: "msg123" }));
@@ -85,6 +92,20 @@ describe("web outbound", () => {
       fsSync.writeFileSync(args.at(-1) ?? "", Buffer.from("opus-output"));
       return "";
     });
+    hoisted.looksLikePdfArchiveCandidate.mockImplementation(
+      ({
+        contentType,
+        fileName,
+        mediaUrl,
+      }: {
+        contentType?: string;
+        fileName?: string;
+        mediaUrl: string;
+      }) =>
+        contentType === "application/pdf" ||
+        fileName?.toLowerCase().endsWith(".pdf") === true ||
+        mediaUrl.toLowerCase().endsWith(".pdf"),
+    );
     hoisted.loadOutboundMediaFromUrl.mockReset().mockImplementation(
       async (
         mediaUrl: string,
@@ -397,6 +418,41 @@ describe("web outbound", () => {
     });
     expect(sendMessage).toHaveBeenLastCalledWith("+1555", "doc", buf, "application/pdf", {
       fileName: "file.pdf",
+    });
+    expect(hoisted.maybeShoarchiveOutboundPdf).toHaveBeenCalledWith({
+      mediaUrl: "/tmp/file.pdf",
+      contentType: "application/pdf",
+      fileName: "file.pdf",
+      recipient: "+1555",
+      via: "WhatsApp",
+    });
+  });
+
+  it("shoarchives pdf documents even when mime falls back to octet-stream", async () => {
+    const buf = Buffer.from("pdf");
+    loadWebMediaMock.mockResolvedValueOnce({
+      buffer: buf,
+      contentType: "application/octet-stream",
+      kind: "document",
+      fileName: "contract.pdf",
+    });
+
+    await sendMessageWhatsApp("+1555", "doc", {
+      verbose: false,
+      mediaUrl: "/tmp/contract.pdf",
+    });
+
+    expect(hoisted.looksLikePdfArchiveCandidate).toHaveBeenCalledWith({
+      mediaUrl: "/tmp/contract.pdf",
+      contentType: "application/octet-stream",
+      fileName: "contract.pdf",
+    });
+    expect(hoisted.maybeShoarchiveOutboundPdf).toHaveBeenCalledWith({
+      mediaUrl: "/tmp/contract.pdf",
+      contentType: "application/octet-stream",
+      fileName: "contract.pdf",
+      recipient: "+1555",
+      via: "WhatsApp",
     });
   });
 
