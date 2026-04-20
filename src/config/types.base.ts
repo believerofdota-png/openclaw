@@ -264,6 +264,8 @@ export type DiagnosticsOtelConfig = {
       };
 };
 
+export type ToolStrictnessMode = "off" | "strict";
+
 export type DiagnosticsCacheTraceConfig = {
   enabled?: boolean;
   filePath?: string;
@@ -280,6 +282,10 @@ export type DiagnosticsConfig = {
   stuckSessionWarnMs?: number;
   otel?: DiagnosticsOtelConfig;
   cacheTrace?: DiagnosticsCacheTraceConfig;
+};
+
+export type ToolStrictnessConfig = {
+  mode?: ToolStrictnessMode;
 };
 
 export type WebReconnectConfig = {

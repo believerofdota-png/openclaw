@@ -350,6 +350,12 @@ export const OpenClawSchema = z
       })
       .strict()
       .optional(),
+    toolStrictness: z
+      .object({
+        mode: z.union([z.literal("off"), z.literal("strict")]).optional(),
+      })
+      .strict()
+      .optional(),
     logging: z
       .object({
         level: LoggingLevelSchema.optional(),
