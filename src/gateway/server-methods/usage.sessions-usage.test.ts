@@ -8,7 +8,7 @@ vi.mock("../../config/config.js", () => {
   return {
     getRuntimeConfig: vi.fn(() => ({
       agents: {
-        list: [{ id: "main" }, { id: "opus" }],
+        list: [{ id: "ops", default: true }, { id: "opus" }],
       },
       session: {},
     })),
@@ -30,11 +30,11 @@ vi.mock("../../infra/session-cost-usage.js", async () => {
   return {
     ...actual,
     discoverAllSessions: vi.fn(async (params?: { agentId?: string }) => {
-      if (params?.agentId === "main") {
+      if (params?.agentId === "ops") {
         return [
           {
-            sessionId: "s-main",
-            sessionFile: "/tmp/agents/main/sessions/s-main.jsonl",
+            sessionId: "s-ops",
+            sessionFile: "/tmp/agents/ops/sessions/s-ops.jsonl",
             mtime: 100,
             firstUserMessage: "hello",
           },
@@ -212,7 +212,7 @@ describe("usage.cost", () => {
 
   it("aggregates cost usage across configured agents when no agentId is requested", async () => {
     vi.mocked(loadCostUsageSummary).mockImplementation(async (params) => {
-      if (params?.agentId === "main") {
+      if (params?.agentId === "ops") {
         return createCostSummary([{ date: "2026-02-01", totalTokens: 10, totalCost: 1 }]);
       }
       if (params?.agentId === "opus") {
@@ -228,7 +228,7 @@ describe("usage.cost", () => {
 
     expect(vi.mocked(loadCostUsageSummary)).toHaveBeenCalledTimes(2);
     expect(vi.mocked(loadCostUsageSummary).mock.calls.map((call) => call[0]?.agentId)).toEqual([
-      "main",
+      "ops",
       "opus",
     ]);
     expect(respond).toHaveBeenCalledTimes(1);
@@ -269,7 +269,7 @@ describe("sessions.usage", () => {
     const respond = await runSessionsUsage(BASE_USAGE_RANGE);
 
     expect(vi.mocked(discoverAllSessions)).toHaveBeenCalledTimes(2);
-    expect(vi.mocked(discoverAllSessions).mock.calls[0]?.[0]?.agentId).toBe("main");
+    expect(vi.mocked(discoverAllSessions).mock.calls[0]?.[0]?.agentId).toBe("ops");
     expect(vi.mocked(discoverAllSessions).mock.calls[1]?.[0]?.agentId).toBe("opus");
 
     const sessions = expectSuccessfulSessionsUsage(respond);
@@ -278,8 +278,8 @@ describe("sessions.usage", () => {
     // Sorted by most recent first (mtime=200 -> opus first).
     expect(sessions[0].key).toBe("agent:opus:s-opus");
     expect(sessions[0].agentId).toBe("opus");
-    expect(sessions[1].key).toBe("agent:main:s-main");
-    expect(sessions[1].agentId).toBe("main");
+    expect(sessions[1].key).toBe("agent:ops:s-ops");
+    expect(sessions[1].agentId).toBe("ops");
   });
 
   it("resolves store entries by sessionId when queried via discovered agent-prefixed key", async () => {

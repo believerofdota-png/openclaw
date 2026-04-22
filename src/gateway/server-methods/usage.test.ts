@@ -147,13 +147,13 @@ describe("gateway usage helpers", () => {
       startMs: 1,
       endMs: 2,
       config,
-      agentId: "main",
+      agentId: "ops",
     });
     const b = await __test.loadCostUsageSummaryCached({
       startMs: 1,
       endMs: 2,
       config,
-      agentId: "main",
+      agentId: "ops",
     });
 
     expect(a.totals.totalTokens).toBe(1);
