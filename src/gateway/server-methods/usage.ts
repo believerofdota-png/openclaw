@@ -423,7 +423,7 @@ function mergeCostUsageSummaries(params: {
 
   return {
     updatedAt: Date.now(),
-    days: params.summaries[0]?.days ?? Math.ceil((params.endMs - params.startMs) / DAY_MS) + 1,
+    days: Math.ceil((params.endMs - params.startMs) / DAY_MS) + 1,
     daily: Array.from(dailyByDate.values()).toSorted((a, b) => a.date.localeCompare(b.date)),
     totals,
   };
