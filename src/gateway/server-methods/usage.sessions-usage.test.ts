@@ -242,6 +242,27 @@ describe("usage.cost", () => {
     expect(summary.totals.totalCost).toBe(3.5);
   });
 
+  it("keeps aggregated cost usage available when one configured agent scan fails", async () => {
+    vi.mocked(loadCostUsageSummary).mockImplementation(async (params) => {
+      if (params?.agentId === "ops") {
+        throw new Error("unreadable transcript");
+      }
+      return createCostSummary([{ date: "2026-02-02", totalTokens: 5, totalCost: 0.5 }]);
+    });
+
+    const respond = await runUsageCost(BASE_USAGE_RANGE);
+
+    expect(vi.mocked(loadCostUsageSummary)).toHaveBeenCalledTimes(2);
+    expect(respond).toHaveBeenCalledTimes(1);
+    expect(respond.mock.calls[0]?.[0]).toBe(true);
+    const summary = respond.mock.calls[0]?.[1] as ReturnType<typeof createCostSummary>;
+    expect(summary.daily).toEqual([
+      expect.objectContaining({ date: "2026-02-02", totalTokens: 5, totalCost: 0.5 }),
+    ]);
+    expect(summary.totals.totalTokens).toBe(5);
+    expect(summary.totals.totalCost).toBe(0.5);
+  });
+
   it("keeps cost usage scoped to the requested agentId", async () => {
     vi.mocked(loadCostUsageSummary).mockResolvedValue(
       createCostSummary([{ date: "2026-02-01", totalTokens: 20, totalCost: 2 }]),
