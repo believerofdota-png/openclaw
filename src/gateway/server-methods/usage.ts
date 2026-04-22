@@ -7,7 +7,9 @@ import type { SessionEntry } from "../../config/sessions/types.js";
 import type { OpenClawConfig } from "../../config/types.openclaw.js";
 import { loadProviderUsageSummary } from "../../infra/provider-usage.js";
 import type {
+  CostUsageDailyEntry,
   CostUsageSummary,
+  CostUsageTotals,
   SessionDailyModelUsage,
   SessionMessageCounts,
   SessionModelUsage,
@@ -320,12 +322,136 @@ async function discoverAllSessionsForUsage(params: {
   return results.flat().toSorted((a, b) => b.mtime - a.mtime);
 }
 
+function resolveCostUsageAgentIds(config: OpenClawConfig, agentId?: string): string[] {
+  const explicitAgentId = normalizeOptionalString(agentId);
+  if (explicitAgentId) {
+    return [explicitAgentId];
+  }
+
+  const seen = new Set<string>();
+  const agentIds: string[] = [];
+  for (const agent of listAgentsForGateway(config).agents) {
+    const id = normalizeOptionalString(agent.id);
+    if (!id || seen.has(id)) {
+      continue;
+    }
+    seen.add(id);
+    agentIds.push(id);
+  }
+  return agentIds;
+}
+
+function createEmptyCostUsageTotals(): CostUsageTotals {
+  return {
+    input: 0,
+    output: 0,
+    cacheRead: 0,
+    cacheWrite: 0,
+    totalTokens: 0,
+    totalCost: 0,
+    inputCost: 0,
+    outputCost: 0,
+    cacheReadCost: 0,
+    cacheWriteCost: 0,
+    missingCostEntries: 0,
+  };
+}
+
+function addCostUsageTotals(
+  target: CostUsageTotals,
+  source: Partial<CostUsageTotals> | undefined,
+): void {
+  if (!source) {
+    return;
+  }
+  target.input += source.input ?? 0;
+  target.output += source.output ?? 0;
+  target.cacheRead += source.cacheRead ?? 0;
+  target.cacheWrite += source.cacheWrite ?? 0;
+  target.totalTokens += source.totalTokens ?? 0;
+  target.totalCost += source.totalCost ?? 0;
+  target.inputCost += source.inputCost ?? 0;
+  target.outputCost += source.outputCost ?? 0;
+  target.cacheReadCost += source.cacheReadCost ?? 0;
+  target.cacheWriteCost += source.cacheWriteCost ?? 0;
+  target.missingCostEntries += source.missingCostEntries ?? 0;
+}
+
+function mergeCostUsageSummaries(params: {
+  summaries: CostUsageSummary[];
+  startMs: number;
+  endMs: number;
+}): CostUsageSummary {
+  const totals = createEmptyCostUsageTotals();
+  const dailyByDate = new Map<string, CostUsageDailyEntry>();
+
+  for (const summary of params.summaries) {
+    addCostUsageTotals(totals, summary.totals);
+    for (const entry of summary.daily) {
+      const existing = dailyByDate.get(entry.date) ?? {
+        date: entry.date,
+        ...createEmptyCostUsageTotals(),
+      };
+      addCostUsageTotals(existing, entry);
+      dailyByDate.set(entry.date, existing);
+    }
+  }
+
+  return {
+    updatedAt: Date.now(),
+    days: params.summaries[0]?.days ?? Math.ceil((params.endMs - params.startMs) / DAY_MS) + 1,
+    daily: Array.from(dailyByDate.values()).toSorted((a, b) => a.date.localeCompare(b.date)),
+    totals,
+  };
+}
+
+async function loadCostUsageSummaryForAgents(params: {
+  startMs: number;
+  endMs: number;
+  config: OpenClawConfig;
+  agentIds: string[];
+}): Promise<CostUsageSummary> {
+  if (params.agentIds.length === 0) {
+    return await loadCostUsageSummary({
+      startMs: params.startMs,
+      endMs: params.endMs,
+      config: params.config,
+    });
+  }
+  if (params.agentIds.length === 1) {
+    return await loadCostUsageSummary({
+      startMs: params.startMs,
+      endMs: params.endMs,
+      config: params.config,
+      agentId: params.agentIds[0],
+    });
+  }
+
+  const summaries = await Promise.all(
+    params.agentIds.map((agentId) =>
+      loadCostUsageSummary({
+        startMs: params.startMs,
+        endMs: params.endMs,
+        config: params.config,
+        agentId,
+      }),
+    ),
+  );
+  return mergeCostUsageSummaries({
+    summaries,
+    startMs: params.startMs,
+    endMs: params.endMs,
+  });
+}
+
 async function loadCostUsageSummaryCached(params: {
   startMs: number;
   endMs: number;
   config: OpenClawConfig;
+  agentId?: string;
 }): Promise<CostUsageSummary> {
-  const cacheKey = `${params.startMs}-${params.endMs}`;
+  const agentIds = resolveCostUsageAgentIds(params.config, params.agentId);
+  const cacheKey = `${params.startMs}-${params.endMs}-${agentIds.join(",")}`;
   const now = Date.now();
   const cached = costUsageCache.get(cacheKey);
   if (cached?.summary && cached.updatedAt && now - cached.updatedAt < COST_USAGE_CACHE_TTL_MS) {
@@ -340,10 +466,11 @@ async function loadCostUsageSummaryCached(params: {
   }
 
   const entry: CostUsageCacheEntry = cached ?? {};
-  const inFlight = loadCostUsageSummary({
+  const inFlight = loadCostUsageSummaryForAgents({
     startMs: params.startMs,
     endMs: params.endMs,
     config: params.config,
+    agentIds,
   })
     .then((summary) => {
       setCostUsageCache(cacheKey, { summary, updatedAt: Date.now() });
@@ -382,6 +509,8 @@ export const __test = {
   parseDays,
   parseDateRange,
   discoverAllSessionsForUsage,
+  resolveCostUsageAgentIds,
+  mergeCostUsageSummaries,
   loadCostUsageSummaryCached,
   costUsageCache,
 };
@@ -402,7 +531,12 @@ export const usageHandlers: GatewayRequestHandlers = {
       mode: params?.mode,
       utcOffset: params?.utcOffset,
     });
-    const summary = await loadCostUsageSummaryCached({ startMs, endMs, config });
+    const summary = await loadCostUsageSummaryCached({
+      startMs,
+      endMs,
+      config,
+      agentId: normalizeOptionalString(params?.agentId),
+    });
     respond(true, summary, undefined);
   },
   "sessions.usage": async ({ respond, params, context }) => {
