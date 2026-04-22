@@ -23,7 +23,11 @@ import {
   resolveExistingUsageSessionFile,
   type DiscoveredSession,
 } from "../../infra/session-cost-usage.js";
-import { parseAgentSessionKey } from "../../routing/session-key.js";
+import {
+  isValidAgentId,
+  normalizeAgentId,
+  parseAgentSessionKey,
+} from "../../routing/session-key.js";
 import { resolvePreferredSessionKeyForSessionIdMatches } from "../../sessions/session-id-resolution.js";
 import { normalizeOptionalString } from "../../shared/string-coerce.js";
 import {
@@ -65,6 +69,16 @@ type CostUsageCacheEntry = {
 };
 
 const costUsageCache = new Map<string, CostUsageCacheEntry>();
+
+class InvalidCostUsageAgentIdError extends Error {
+  readonly agentId: string;
+
+  constructor(agentId: string) {
+    super(`unknown agent id "${agentId}"`);
+    this.name = "InvalidCostUsageAgentIdError";
+    this.agentId = agentId;
+  }
+}
 
 function findCostUsageCacheEvictionKey(): string | undefined {
   for (const [key, entry] of costUsageCache) {
@@ -323,11 +337,6 @@ async function discoverAllSessionsForUsage(params: {
 }
 
 function resolveCostUsageAgentIds(config: OpenClawConfig, agentId?: string): string[] {
-  const explicitAgentId = normalizeOptionalString(agentId);
-  if (explicitAgentId) {
-    return [explicitAgentId];
-  }
-
   const seen = new Set<string>();
   const agentIds: string[] = [];
   for (const agent of listAgentsForGateway(config).agents) {
@@ -338,7 +347,22 @@ function resolveCostUsageAgentIds(config: OpenClawConfig, agentId?: string): str
     seen.add(id);
     agentIds.push(id);
   }
-  return agentIds;
+
+  const requestedAgentId = normalizeOptionalString(agentId);
+  if (!requestedAgentId) {
+    return agentIds;
+  }
+
+  if (!isValidAgentId(requestedAgentId)) {
+    throw new InvalidCostUsageAgentIdError(requestedAgentId);
+  }
+
+  const normalizedAgentId = normalizeAgentId(requestedAgentId);
+  if (!seen.has(normalizedAgentId)) {
+    throw new InvalidCostUsageAgentIdError(requestedAgentId);
+  }
+
+  return [normalizedAgentId];
 }
 
 function createEmptyCostUsageTotals(): CostUsageTotals {
@@ -531,12 +555,21 @@ export const usageHandlers: GatewayRequestHandlers = {
       mode: params?.mode,
       utcOffset: params?.utcOffset,
     });
-    const summary = await loadCostUsageSummaryCached({
-      startMs,
-      endMs,
-      config,
-      agentId: normalizeOptionalString(params?.agentId),
-    });
+    let summary: CostUsageSummary;
+    try {
+      summary = await loadCostUsageSummaryCached({
+        startMs,
+        endMs,
+        config,
+        agentId: normalizeOptionalString(params?.agentId),
+      });
+    } catch (error) {
+      if (error instanceof InvalidCostUsageAgentIdError) {
+        respond(false, undefined, errorShape(ErrorCodes.INVALID_REQUEST, error.message));
+        return;
+      }
+      throw error;
+    }
     respond(true, summary, undefined);
   },
   "sessions.usage": async ({ respond, params, context }) => {

@@ -65,7 +65,7 @@ describe("costUsageCache bounded growth", () => {
   });
 
   it("does not grow without bound when (startMs, endMs) varies across day rollover and range switches", async () => {
-    const config = {} as OpenClawConfig;
+    const config = { agents: { list: [{ id: "ops", default: true }] } } as OpenClawConfig;
 
     // 600 distinct (startMs, endMs) pairs — larger than the 256 caps used by
     // the smallest sibling caches (RUN_LOOKUP_CACHE_LIMIT,
@@ -98,7 +98,7 @@ describe("costUsageCache bounded growth", () => {
   });
 
   it("evicts settled entries before in-flight entries when possible", async () => {
-    const config = {} as OpenClawConfig;
+    const config = { agents: { list: [{ id: "ops", default: true }] } } as OpenClawConfig;
     const pending = new Promise<ReturnType<typeof createSummary>>(() => {});
     mocks.loadCostUsageSummary.mockReturnValueOnce(pending);
 

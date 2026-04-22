@@ -257,6 +257,18 @@ describe("usage.cost", () => {
     expect(summary.totals.totalTokens).toBe(20);
     expect(summary.totals.totalCost).toBe(2);
   });
+
+  it("rejects explicit agentIds outside the configured gateway scope", async () => {
+    const respond = await runUsageCost({ ...BASE_USAGE_RANGE, agentId: "retired" });
+
+    expect(vi.mocked(loadCostUsageSummary)).not.toHaveBeenCalled();
+    expect(respond).toHaveBeenCalledTimes(1);
+    expect(respond.mock.calls[0]?.[0]).toBe(false);
+    expect(respond.mock.calls[0]?.[2]).toMatchObject({
+      code: "INVALID_REQUEST",
+      message: 'unknown agent id "retired"',
+    });
+  });
 });
 
 describe("sessions.usage", () => {

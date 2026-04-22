@@ -152,6 +152,30 @@ describe("gateway usage helpers", () => {
     expect(__test.resolveCostUsageAgentIds(config, "research")).toEqual(["research"]);
   });
 
+  it("resolveCostUsageAgentIds rejects explicit agentIds outside the visible scope", () => {
+    const config = {
+      agents: {
+        list: [{ id: "ops", default: true }, { id: "research" }],
+      },
+    } as OpenClawConfig;
+
+    expect(() => __test.resolveCostUsageAgentIds(config, "retired")).toThrow(
+      'unknown agent id "retired"',
+    );
+  });
+
+  it("resolveCostUsageAgentIds rejects invalid explicit agentIds before path normalization", () => {
+    const config = {
+      agents: {
+        list: [{ id: "ops", default: true }],
+      },
+    } as OpenClawConfig;
+
+    expect(() => __test.resolveCostUsageAgentIds(config, "ops!")).toThrow(
+      'unknown agent id "ops!"',
+    );
+  });
+
   it("resolveCostUsageAgentIds supports a configured default agent that is not main", () => {
     const config = {
       agents: {
@@ -204,7 +228,7 @@ describe("gateway usage helpers", () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date("2026-02-05T00:00:00.000Z"));
 
-    const config = {} as OpenClawConfig;
+    const config = { agents: { list: [{ id: "ops", default: true }] } } as OpenClawConfig;
     const a = await __test.loadCostUsageSummaryCached({
       startMs: 1,
       endMs: 2,
