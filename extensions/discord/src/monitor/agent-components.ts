@@ -85,6 +85,7 @@ import {
 } from "./inbound-context.js";
 import { buildDirectLabel, buildGuildLabel } from "./reply-context.js";
 import { deliverDiscordReply } from "./reply-delivery.js";
+import { resolveDiscordTrustedPrincipalFromUserId } from "./sender-identity.js";
 let conversationRuntimePromise: Promise<typeof import("./agent-components.runtime.js")> | undefined;
 let componentsRuntimePromise: Promise<typeof import("../components.js")> | undefined;
 let replyRuntimePromise: Promise<typeof import("openclaw/plugin-sdk/reply-runtime")> | undefined;
@@ -116,7 +117,6 @@ async function loadTypingRuntime() {
   typingRuntimePromise ??= import("./typing.js");
   return await typingRuntimePromise;
 }
-import { resolveDiscordTrustedPrincipalFromUserId } from "./sender-identity.js";
 
 function resolveComponentGroupPolicy(
   ctx: AgentComponentContext,
