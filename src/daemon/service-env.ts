@@ -192,8 +192,8 @@ export function resolveDarwinUserBinDirs(
 }
 
 /**
- * Resolve common user bin directories for Linux.
- * These are paths where npm global installs and node version managers typically place binaries.
+ * Resolve stable user bin directories for Linux.
+ * These cover shared user bin locations, package managers with stable install roots, and Nix profiles.
  */
 export function resolveLinuxUserBinDirs(
   home: string | undefined,
@@ -230,7 +230,7 @@ export function getMinimalServicePathParts(options: MinimalServicePathOptions = 
   const extraDirs = options.extraDirs ?? [];
   const systemDirs = resolveSystemPathDirs(platform);
 
-  // Add user bin directories for version managers (npm global, nvm, fnm, volta, etc.)
+  // Add stable user bin directories for package managers, shared user bins, and Nix profiles.
   const userDirs =
     platform === "linux"
       ? resolveLinuxUserBinDirs(options.home, options.env)
