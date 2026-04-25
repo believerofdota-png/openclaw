@@ -1,3 +1,4 @@
+import type { MentionPatternsPolicyConfig } from "openclaw/plugin-sdk/config-types";
 import type { Style } from "./zca-constants.js";
 
 export type ZcaFriend = {
@@ -103,6 +104,7 @@ type ZalouserSharedConfig = {
   historyLimit?: number;
   groupAllowFrom?: Array<string | number>;
   groupPolicy?: "open" | "allowlist" | "disabled";
+  mentionPatterns?: MentionPatternsPolicyConfig;
   groups?: Record<string, ZalouserGroupConfig>;
   messagePrefix?: string;
   responsePrefix?: string;
