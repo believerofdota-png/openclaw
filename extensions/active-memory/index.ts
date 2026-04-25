@@ -7,8 +7,11 @@ import {
   resolveAgentDir,
   resolveAgentEffectiveModelPrimary,
   resolveAgentWorkspaceDir,
+  resolveDefaultModelForAgent,
 } from "openclaw/plugin-sdk/agent-runtime";
 import {
+  resolveLivePluginConfigObject,
+  resolvePluginConfigObject,
   resolveSessionStoreEntry,
   updateSessionStore,
   type OpenClawConfig,
@@ -216,7 +219,8 @@ type ActiveMemoryThinkingLevel =
   | "medium"
   | "high"
   | "xhigh"
-  | "adaptive";
+  | "adaptive"
+  | "max";
 type ActiveMemoryPromptStyle =
   | "balanced"
   | "strict"
@@ -572,12 +576,8 @@ function isActiveMemoryGloballyEnabled(cfg: OpenClawConfig): boolean {
   if (entry?.enabled === false) {
     return false;
   }
-  const pluginConfig = asRecord(entry?.config);
+  const pluginConfig = resolvePluginConfigObject(cfg, "active-memory");
   return pluginConfig?.enabled !== false;
-}
-
-function resolveActiveMemoryPluginConfigFromConfig(cfg: OpenClawConfig): unknown {
-  return asRecord(cfg.plugins?.entries?.["active-memory"])?.config;
 }
 
 function updateActiveMemoryGlobalEnabledInConfig(
@@ -698,7 +698,8 @@ function resolveThinkingLevel(thinking: unknown): ActiveMemoryThinkingLevel {
     thinking === "medium" ||
     thinking === "high" ||
     thinking === "xhigh" ||
-    thinking === "adaptive"
+    thinking === "adaptive" ||
+    thinking === "max"
   ) {
     return thinking;
   }
@@ -787,6 +788,7 @@ function buildRecallPrompt(params: {
     "Your job is to search memory and return only the most relevant memory context for that model.",
     "You receive conversation context, including the user's latest message.",
     "Use only memory_search and memory_get.",
+    "When searching for preference or habit recall, use a permissive memory_search threshold before deciding that no useful memory exists.",
     "Do not answer the user directly.",
     `Prompt style: ${params.config.promptStyle}.`,
     ...buildPromptStyleLines(params.config.promptStyle),
@@ -1549,13 +1551,11 @@ function extractRecentTurns(messages: unknown[]): ActiveRecallRecentTurn[] {
   return turns;
 }
 
-function parseModelCandidate(modelRef: string | undefined) {
+function parseModelCandidate(modelRef: string | undefined, defaultProvider = DEFAULT_PROVIDER) {
   if (!modelRef) {
     return undefined;
   }
-  return (
-    parseModelRef(modelRef, DEFAULT_PROVIDER) ?? { provider: DEFAULT_PROVIDER, model: modelRef }
-  );
+  return parseModelRef(modelRef, defaultProvider) ?? { provider: defaultProvider, model: modelRef };
 }
 
 function getModelRef(
@@ -1569,14 +1569,20 @@ function getModelRef(
 ): { provider: string; model: string } | undefined {
   const currentRunModel =
     ctx?.modelProviderId && ctx?.modelId ? `${ctx.modelProviderId}/${ctx.modelId}` : undefined;
+  const configuredDefaultModel = resolveAgentEffectiveModelPrimary(api.config, agentId)
+    ? resolveDefaultModelForAgent({ cfg: api.config, agentId })
+    : undefined;
+  const defaultProvider = configuredDefaultModel?.provider ?? DEFAULT_PROVIDER;
   const candidates = [
     config.model,
     currentRunModel,
-    resolveAgentEffectiveModelPrimary(api.config, agentId),
+    configuredDefaultModel
+      ? `${configuredDefaultModel.provider}/${configuredDefaultModel.model}`
+      : undefined,
     config.modelFallback,
   ];
   for (const candidate of candidates) {
-    const parsed = parseModelCandidate(candidate);
+    const parsed = parseModelCandidate(candidate, defaultProvider);
     if (parsed) {
       return parsed;
     }
@@ -1684,6 +1690,8 @@ async function runRecallSubagent(params: {
       thinkLevel: params.config.thinking,
       reasoningLevel: "off",
       silentExpected: true,
+      authProfileFailurePolicy: "local",
+      cleanupBundleMcpOnRunEnd: true,
       abortSignal: params.abortSignal,
     });
     if (params.abortSignal?.aborted) {
@@ -1884,11 +1892,15 @@ export default definePluginEntry({
     };
     warnDeprecatedModelFallbackPolicy(api.pluginConfig);
     const refreshLiveConfigFromRuntime = () => {
-      const livePluginConfig =
-        resolveActiveMemoryPluginConfigFromConfig(api.runtime.config.loadConfig()) ??
-        api.pluginConfig;
-      config = normalizePluginConfig(livePluginConfig);
-      warnDeprecatedModelFallbackPolicy(livePluginConfig);
+      const livePluginConfig = resolveLivePluginConfigObject(
+        api.runtime.config?.loadConfig,
+        "active-memory",
+        api.pluginConfig as Record<string, unknown>,
+      );
+      config = normalizePluginConfig(livePluginConfig ?? { enabled: false });
+      if (livePluginConfig) {
+        warnDeprecatedModelFallbackPolicy(livePluginConfig);
+      }
     };
     api.registerCommand({
       name: "active-memory",
@@ -1958,83 +1970,94 @@ export default definePluginEntry({
     });
 
     api.on("before_prompt_build", async (event, ctx) => {
-      const resolvedAgentId = resolveStatusUpdateAgentId(ctx);
-      const resolvedSessionKey =
-        ctx.sessionKey?.trim() ||
-        (resolvedAgentId
-          ? resolveCanonicalSessionKeyFromSessionId({
-              api,
-              agentId: resolvedAgentId,
-              sessionId: ctx.sessionId,
-            })
-          : undefined);
-      const effectiveAgentId =
-        resolvedAgentId || resolveStatusUpdateAgentId({ sessionKey: resolvedSessionKey });
-      if (await isSessionActiveMemoryDisabled({ api, sessionKey: resolvedSessionKey })) {
-        await persistPluginStatusLines({
+      try {
+        refreshLiveConfigFromRuntime();
+        const resolvedAgentId = resolveStatusUpdateAgentId(ctx);
+        const resolvedSessionKey =
+          ctx.sessionKey?.trim() ||
+          (resolvedAgentId
+            ? resolveCanonicalSessionKeyFromSessionId({
+                api,
+                agentId: resolvedAgentId,
+                sessionId: ctx.sessionId,
+              })
+            : undefined);
+        const effectiveAgentId =
+          resolvedAgentId || resolveStatusUpdateAgentId({ sessionKey: resolvedSessionKey });
+        if (await isSessionActiveMemoryDisabled({ api, sessionKey: resolvedSessionKey })) {
+          await persistPluginStatusLines({
+            api,
+            agentId: effectiveAgentId,
+            sessionKey: resolvedSessionKey,
+          });
+          return undefined;
+        }
+        if (!isEnabledForAgent(config, effectiveAgentId)) {
+          await persistPluginStatusLines({
+            api,
+            agentId: effectiveAgentId,
+            sessionKey: resolvedSessionKey,
+          });
+          return undefined;
+        }
+        if (!isEligibleInteractiveSession(ctx)) {
+          await persistPluginStatusLines({
+            api,
+            agentId: effectiveAgentId,
+            sessionKey: resolvedSessionKey,
+          });
+          return undefined;
+        }
+        if (
+          !isAllowedChatType(config, {
+            ...ctx,
+            sessionKey: resolvedSessionKey ?? ctx.sessionKey,
+            mainKey: api.config.session?.mainKey,
+          })
+        ) {
+          await persistPluginStatusLines({
+            api,
+            agentId: effectiveAgentId,
+            sessionKey: resolvedSessionKey,
+          });
+          return undefined;
+        }
+        const query = buildQuery({
+          latestUserMessage: event.prompt,
+          recentTurns: extractRecentTurns(event.messages),
+          config,
+        });
+        const result = await maybeResolveActiveRecall({
           api,
+          config,
           agentId: effectiveAgentId,
           sessionKey: resolvedSessionKey,
+          sessionId: ctx.sessionId,
+          messageProvider: ctx.messageProvider,
+          channelId: ctx.channelId,
+          query,
+          currentModelProviderId: ctx.modelProviderId,
+          currentModelId: ctx.modelId,
         });
+        if (!result.summary) {
+          return undefined;
+        }
+        const promptPrefix = buildPromptPrefix(result.summary);
+        if (!promptPrefix) {
+          return undefined;
+        }
+        return {
+          prependContext: promptPrefix,
+        };
+      } catch (error) {
+        const message = toSingleLineLogValue(
+          error instanceof Error ? error.message : String(error),
+        );
+        api.logger.warn?.(
+          `active-memory: before_prompt_build failed, skipping memory lookup: ${message}`,
+        );
         return undefined;
       }
-      if (!isEnabledForAgent(config, effectiveAgentId)) {
-        await persistPluginStatusLines({
-          api,
-          agentId: effectiveAgentId,
-          sessionKey: resolvedSessionKey,
-        });
-        return undefined;
-      }
-      if (!isEligibleInteractiveSession(ctx)) {
-        await persistPluginStatusLines({
-          api,
-          agentId: effectiveAgentId,
-          sessionKey: resolvedSessionKey,
-        });
-        return undefined;
-      }
-      if (
-        !isAllowedChatType(config, {
-          ...ctx,
-          sessionKey: resolvedSessionKey ?? ctx.sessionKey,
-          mainKey: api.config.session?.mainKey,
-        })
-      ) {
-        await persistPluginStatusLines({
-          api,
-          agentId: effectiveAgentId,
-          sessionKey: resolvedSessionKey,
-        });
-        return undefined;
-      }
-      const query = buildQuery({
-        latestUserMessage: event.prompt,
-        recentTurns: extractRecentTurns(event.messages),
-        config,
-      });
-      const result = await maybeResolveActiveRecall({
-        api,
-        config,
-        agentId: effectiveAgentId,
-        sessionKey: resolvedSessionKey,
-        sessionId: ctx.sessionId,
-        messageProvider: ctx.messageProvider,
-        channelId: ctx.channelId,
-        query,
-        currentModelProviderId: ctx.modelProviderId,
-        currentModelId: ctx.modelId,
-      });
-      if (!result.summary) {
-        return undefined;
-      }
-      const promptPrefix = buildPromptPrefix(result.summary);
-      if (!promptPrefix) {
-        return undefined;
-      }
-      return {
-        prependContext: promptPrefix,
-      };
     });
   },
 });
