@@ -2,7 +2,9 @@ import { resolveAgentWorkspaceDir } from "../../agents/agent-scope-config.js";
 import { resolveSessionAgentId } from "../../agents/agent-scope.js";
 import type { ReplyPayload } from "../../auto-reply/reply-payload.js";
 import { normalizeReplyPayload } from "../../auto-reply/reply/normalize-reply.js";
+import { parseReplyDirectives } from "../../auto-reply/reply/reply-directives.js";
 import { createReplyMediaPathNormalizer } from "../../auto-reply/reply/reply-media-paths.runtime.js";
+import { SILENT_REPLY_TOKEN } from "../../auto-reply/tokens.js";
 import { getChannelPlugin, normalizeChannelId } from "../../channels/plugins/index.js";
 import { createReplyPrefixContext } from "../../channels/reply-prefix.js";
 import { createOutboundSendDeps, type CliDeps } from "../../cli/outbound-send-deps.js";
@@ -19,6 +21,8 @@ import {
   createOutboundPayloadPlan,
   formatOutboundPayloadLog,
   type NormalizedOutboundPayload,
+  normalizeOutboundPayloads,
+  normalizeOutboundPayloadsForJson,
   projectOutboundPayloadPlanForJson,
   projectOutboundPayloadPlanForOutbound,
 } from "../../infra/outbound/payloads.js";
@@ -31,6 +35,8 @@ import type { AgentCommandOpts } from "./types.js";
 type RunResult = Awaited<ReturnType<(typeof import("../pi-embedded.js"))["runEmbeddedPiAgent"]>>;
 
 const NESTED_LOG_PREFIX = "[agent:nested]";
+const NORMALIZED_EMPTY_FALLBACK_TEXT =
+  "I hit an execution hiccup while composing the reply, but I am still here. Please resend that request and I will continue in this thread.";
 
 function formatNestedLogPrefix(opts: AgentCommandOpts, sessionKey?: string): string {
   const parts = [NESTED_LOG_PREFIX];
@@ -337,12 +343,101 @@ export async function deliverAgentCommandResult(params: {
     }
   }
 
-  if (!payloads || payloads.length === 0) {
-    runtime.log("No reply from agent.");
-    return { payloads: [], meta: result.meta };
+  const hadNoUpstreamPayloads = (payloads ?? []).length === 0;
+  if (hadNoUpstreamPayloads) {
+    const meta = result.meta;
+    const toolSentWithoutFinalPayload =
+      result.didSendViaMessagingTool === true ||
+      (result.messagingToolSentTexts?.length ?? 0) > 0 ||
+      (result.messagingToolSentMediaUrls?.length ?? 0) > 0;
+    const succeededWithoutDeliverableOutput =
+      !meta.aborted && !meta.error && toolSentWithoutFinalPayload;
+    if (succeededWithoutDeliverableOutput) {
+      runtime.log("No reply from agent.");
+      return { payloads: normalizedPayloads, meta: result.meta };
+    }
+    if (!deliver) {
+      runtime.log("No reply from agent.");
+      return { payloads: normalizedPayloads, meta: result.meta };
+    }
   }
 
+  const hasExplicitSilentPayload = (payloads ?? []).some((payload) => {
+    const parsed = parseReplyDirectives(payload.text ?? "", {
+      silentToken: SILENT_REPLY_TOKEN,
+    });
+    if (!parsed.isSilent) {
+      return false;
+    }
+    const hasMedia =
+      Boolean(payload.mediaUrl?.trim() || parsed.mediaUrl?.trim()) ||
+      (payload.mediaUrls?.some((url) => Boolean(url?.trim())) ?? false) ||
+      (parsed.mediaUrls?.some((url) => Boolean(url?.trim())) ?? false);
+    return !hasMedia;
+  });
   const deliveryPayloads = projectOutboundPayloadPlanForOutbound(outboundPayloadPlan);
+  if (deliveryPayloads.length === 0) {
+    if (hasExplicitSilentPayload) {
+      runtime.log("No reply from agent.");
+      return { payloads: normalizedPayloads, meta: result.meta };
+    }
+    const meta = result.meta;
+    const hadNoUpstream = (payloads ?? []).length === 0;
+    const toolSentWithoutFinalPayload =
+      result.didSendViaMessagingTool === true ||
+      (result.messagingToolSentTexts?.length ?? 0) > 0 ||
+      (result.messagingToolSentMediaUrls?.length ?? 0) > 0;
+    const succeededWithoutDeliverableOutput =
+      hadNoUpstream && !meta.aborted && !meta.error && toolSentWithoutFinalPayload;
+    if (succeededWithoutDeliverableOutput) {
+      runtime.log("No reply from agent.");
+      return { payloads: normalizedPayloads, meta: result.meta };
+    }
+    const fallbackPayloads = normalizeOutboundPayloads([{ text: NORMALIZED_EMPTY_FALLBACK_TEXT }]);
+    const fallbackPayloadsJson = normalizeOutboundPayloadsForJson([
+      { text: NORMALIZED_EMPTY_FALLBACK_TEXT },
+    ]);
+    if (!deliver) {
+      if (isNestedAgentLane(opts.lane)) {
+        logNestedOutput(runtime, opts, NORMALIZED_EMPTY_FALLBACK_TEXT, effectiveSessionKey);
+      } else {
+        runtime.log(NORMALIZED_EMPTY_FALLBACK_TEXT);
+      }
+      return { payloads: fallbackPayloadsJson, meta: result.meta };
+    }
+    if (deliveryChannel && !isInternalMessageChannel(deliveryChannel) && deliveryTarget) {
+      await deliverOutboundPayloads({
+        cfg,
+        channel: deliveryChannel,
+        to: deliveryTarget,
+        accountId: resolvedAccountId,
+        payloads: fallbackPayloads,
+        session: outboundSession,
+        replyToId: resolvedReplyToId ?? null,
+        threadId: resolvedThreadTarget ?? null,
+        bestEffort: bestEffortDeliver,
+        onError: (err) => logDeliveryError(err),
+        onPayload: (payload) => {
+          if (opts.json) {
+            return;
+          }
+          const output = formatOutboundPayloadLog(payload);
+          if (!output) {
+            return;
+          }
+          if (isNestedAgentLane(opts.lane)) {
+            logNestedOutput(runtime, opts, output, effectiveSessionKey);
+            return;
+          }
+          runtime.log(output);
+        },
+        deps: createOutboundSendDeps(deps),
+      });
+      return { payloads: fallbackPayloadsJson, meta: result.meta };
+    }
+    runtime.log(NORMALIZED_EMPTY_FALLBACK_TEXT);
+    return { payloads: normalizedPayloads, meta: result.meta };
+  }
   const logPayload = (payload: NormalizedOutboundPayload) => {
     if (opts.json) {
       return;

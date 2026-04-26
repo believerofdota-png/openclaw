@@ -392,9 +392,9 @@ function renderModelCard(props: QuickSettingsProps) {
             ${THINKING_LEVELS.map(
               (level) => html`
                 <button
-                  class="qs-segmented__btn ${level === props.thinkingLevel
-                    ? "qs-segmented__btn--active"
-                    : ""}"
+                  class="qs-segmented__btn ${
+                    level === props.thinkingLevel ? "qs-segmented__btn--active" : ""
+                  }"
                   @click=${() => props.onThinkingChange?.(level)}
                 >
                   ${level.charAt(0).toUpperCase() + level.slice(1)}
@@ -429,28 +429,34 @@ function renderChannelsCard(props: QuickSettingsProps) {
     <div class="qs-card">
       ${renderCardHeader(icons.send, "Channels", badge)}
       <div class="qs-card__body">
-        ${props.channels.length === 0
-          ? html`<div class="qs-empty muted">No channels configured</div>`
-          : props.channels.map(
-              (ch) => html`
+        ${
+          props.channels.length === 0
+            ? html`
+                <div class="qs-empty muted">No channels configured</div>
+              `
+            : props.channels.map(
+                (ch) => html`
                 <div class="qs-row">
                   <span class="qs-row__label">
                     <span class="qs-status-dot ${ch.connected ? "qs-status-dot--ok" : ""}"></span>
                     ${ch.label}
                   </span>
                   <span class="qs-row__value">
-                    ${ch.connected
-                      ? html`<span class="muted">${ch.detail ?? "Connected"}</span>`
-                      : html`<button
+                    ${
+                      ch.connected
+                        ? html`<span class="muted">${ch.detail ?? "Connected"}</span>`
+                        : html`<button
                           class="qs-link-btn"
                           @click=${() => props.onChannelConfigure?.(ch.id)}
                         >
                           Connect →
-                        </button>`}
+                        </button>`
+                    }
                   </span>
                 </div>
               `,
-            )}
+              )
+        }
       </div>
     </div>
   `;
@@ -534,9 +540,9 @@ function renderAppearanceCard(props: QuickSettingsProps) {
             ${themeOptions.map(
               (opt) => html`
                 <button
-                  class="qs-segmented__btn ${opt.id === props.theme
-                    ? "qs-segmented__btn--active"
-                    : ""}"
+                  class="qs-segmented__btn ${
+                    opt.id === props.theme ? "qs-segmented__btn--active" : ""
+                  }"
                   @click=${(e: Event) => {
                     if (opt.id === "custom" && !props.hasCustomTheme) {
                       props.onOpenCustomThemeImport?.();
@@ -561,9 +567,9 @@ function renderAppearanceCard(props: QuickSettingsProps) {
             ${(["light", "dark", "system"] as ThemeMode[]).map(
               (mode) => html`
                 <button
-                  class="qs-segmented__btn ${mode === props.themeMode
-                    ? "qs-segmented__btn--active"
-                    : ""}"
+                  class="qs-segmented__btn ${
+                    mode === props.themeMode ? "qs-segmented__btn--active" : ""
+                  }"
                   @click=${(e: Event) => {
                     if (mode !== props.themeMode) {
                       props.setThemeMode(mode, {
@@ -584,10 +590,9 @@ function renderAppearanceCard(props: QuickSettingsProps) {
             ${BORDER_RADIUS_STOPS.map(
               (stop) => html`
                 <button
-                  class="qs-segmented__btn qs-segmented__btn--compact ${stop.value ===
-                  props.borderRadius
-                    ? "qs-segmented__btn--active"
-                    : ""}"
+                  class="qs-segmented__btn qs-segmented__btn--compact ${
+                    stop.value === props.borderRadius ? "qs-segmented__btn--active" : ""
+                  }"
                   @click=${() => props.setBorderRadius(stop.value)}
                 >
                   ${stop.label}
@@ -688,8 +693,9 @@ function renderPersonalCard(props: QuickSettingsProps) {
               <div class="qs-identity-card__eyebrow">Assistant</div>
               <div class="qs-identity-card__title">${assistantName}</div>
               <div class="qs-identity-card__sub">${assistantAvatarSubtitle}</div>
-              ${assistantAvatarSource
-                ? html`
+              ${
+                assistantAvatarSource
+                  ? html`
                     <div
                       class="qs-identity-card__source"
                       title=${props.assistantAvatarSource ?? ""}
@@ -698,20 +704,26 @@ function renderPersonalCard(props: QuickSettingsProps) {
                       <code>${assistantAvatarSource}</code>
                     </div>
                   `
-                : nothing}
-              ${assistantAvatarIssue
-                ? html`<div class="qs-identity-card__issue">${assistantAvatarIssue}</div>`
-                : nothing}
-              ${canOverrideAssistantAvatar
-                ? html`
+                  : nothing
+              }
+              ${
+                assistantAvatarIssue
+                  ? html`<div class="qs-identity-card__issue">${assistantAvatarIssue}</div>`
+                  : nothing
+              }
+              ${
+                canOverrideAssistantAvatar
+                  ? html`
                     <div class="qs-identity-card__repair">
                       <div class="qs-identity-card__actions">
                         <label class="btn btn--sm">
-                          ${props.assistantAvatarUploadBusy
-                            ? "Saving..."
-                            : assistantAvatarOverride
-                              ? "Replace image"
-                              : "Choose image"}
+                          ${
+                            props.assistantAvatarUploadBusy
+                              ? "Saving..."
+                              : assistantAvatarOverride
+                                ? "Replace image"
+                                : "Choose image"
+                          }
                           <input
                             type="file"
                             accept="image/*"
@@ -720,8 +732,9 @@ function renderPersonalCard(props: QuickSettingsProps) {
                             @change=${(e: Event) => handleAssistantAvatarFileSelect(e, props)}
                           />
                         </label>
-                        ${assistantAvatarOverride
-                          ? html`
+                        ${
+                          assistantAvatarOverride
+                            ? html`
                               <button
                                 type="button"
                                 class="btn btn--sm btn--ghost"
@@ -733,19 +746,23 @@ function renderPersonalCard(props: QuickSettingsProps) {
                                 Clear override
                               </button>
                             `
-                          : nothing}
+                            : nothing
+                        }
                       </div>
                       <div class="muted">
                         Stores a Control UI override. Clear it to return to IDENTITY.md.
                       </div>
                     </div>
                   `
-                : nothing}
-              ${props.assistantAvatarUploadError
-                ? html`<div class="qs-identity-card__error">
+                  : nothing
+              }
+              ${
+                props.assistantAvatarUploadError
+                  ? html`<div class="qs-identity-card__error">
                     ${props.assistantAvatarUploadError}
                   </div>`
-                : nothing}
+                  : nothing
+              }
             </div>
           </section>
         </div>
@@ -826,10 +843,16 @@ function renderPresetsCard(props: QuickSettingsProps) {
         icons.zap,
         "Context Profile",
         hasPendingProfileChange
-          ? html`<span class="qs-badge qs-badge--warn">Pending</span>`
+          ? html`
+              <span class="qs-badge qs-badge--warn">Pending</span>
+            `
           : savedPreset
-            ? html`<span class="qs-badge qs-badge--ok">Saved</span>`
-            : html`<span class="qs-badge">Custom</span>`,
+            ? html`
+                <span class="qs-badge qs-badge--ok">Saved</span>
+              `
+            : html`
+                <span class="qs-badge">Custom</span>
+              `,
       )}
       <div class="qs-card__body qs-profiles">
         <div class="qs-profiles__copy">
@@ -863,12 +886,20 @@ function renderPresetsCard(props: QuickSettingsProps) {
                       </div>
                     </div>
                     <div class="qs-preset__badges">
-                      ${preset.id === savedPresetId
-                        ? html`<span class="qs-badge qs-badge--ok">Current</span>`
-                        : nothing}
-                      ${hasPendingProfileChange && preset.id === selectedPresetId
-                        ? html`<span class="qs-badge qs-badge--warn">Selected</span>`
-                        : nothing}
+                      ${
+                        preset.id === savedPresetId
+                          ? html`
+                              <span class="qs-badge qs-badge--ok">Current</span>
+                            `
+                          : nothing
+                      }
+                      ${
+                        hasPendingProfileChange && preset.id === selectedPresetId
+                          ? html`
+                              <span class="qs-badge qs-badge--warn">Selected</span>
+                            `
+                          : nothing
+                      }
                     </div>
                   </div>
                   <div class="qs-preset__meta">
@@ -917,8 +948,9 @@ function renderPresetsCard(props: QuickSettingsProps) {
             })}
           </div>
 
-          ${hasPendingConfigChange
-            ? html`
+          ${
+            hasPendingConfigChange
+              ? html`
                 <div class="qs-profile-panel__actions">
                   <div class="qs-profile-panel__actions-copy muted">${commitCopy}</div>
                   <div class="qs-profile-panel__actions-row">
@@ -934,11 +966,13 @@ function renderPresetsCard(props: QuickSettingsProps) {
                       ?disabled=${!canCommit}
                       @click=${props.onSaveConfig}
                     >
-                      ${props.configSaving === true
-                        ? "Saving…"
-                        : hasPendingProfileChange
-                          ? "Save Profile"
-                          : "Save Changes"}
+                      ${
+                        props.configSaving === true
+                          ? "Saving…"
+                          : hasPendingProfileChange
+                            ? "Save Profile"
+                            : "Save Changes"
+                      }
                     </button>
                     <button
                       class="btn btn--sm"
@@ -950,13 +984,16 @@ function renderPresetsCard(props: QuickSettingsProps) {
                   </div>
                 </div>
               `
-            : html`
+              : html`
                 <div class="qs-profile-panel__footer muted" aria-live="polite">
-                  ${savedPreset
-                    ? "Saved and ready. Choose another profile to stage a change."
-                    : "Current values are custom. Choose a profile to stage a change."}
+                  ${
+                    savedPreset
+                      ? "Saved and ready. Choose another profile to stage a change."
+                      : "Current values are custom. Choose a profile to stage a change."
+                  }
                 </div>
-              `}
+              `
+          }
         </div>
       </div>
     </div>

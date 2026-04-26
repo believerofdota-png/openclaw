@@ -218,4 +218,30 @@ describe("agent delivery helpers", () => {
     expect(mocks.resolveOutboundTarget).not.toHaveBeenCalled();
     expect(resolved.resolvedTo).toBe("+1555");
   });
+
+  it("short-circuits outbound resolution when turn source omits peer id", () => {
+    const plan = resolveAgentDeliveryPlan({
+      sessionEntry: {
+        sessionId: "s6",
+        updatedAt: 6,
+        deliveryContext: { channel: "slack", to: "U_WRONG" },
+      },
+      requestedChannel: "last",
+      turnSourceChannel: "whatsapp",
+      accountId: undefined,
+      wantsDelivery: true,
+    });
+
+    mocks.resolveOutboundTarget.mockClear();
+    const resolved = resolveAgentOutboundTarget({
+      cfg: {} as OpenClawConfig,
+      plan,
+      targetMode: "implicit",
+      validateExplicitTarget: true,
+    });
+
+    expect(mocks.resolveOutboundTarget).not.toHaveBeenCalled();
+    expect(resolved.resolvedTarget).toBeNull();
+    expect(resolved.resolvedTo).toBeUndefined();
+  });
 });

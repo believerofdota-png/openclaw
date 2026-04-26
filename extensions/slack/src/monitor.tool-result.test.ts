@@ -1,4 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+
+const slackSleepMock = vi.hoisted(() => vi.fn(async (_ms?: number) => {}));
+
+vi.mock("./utils/sleep.js", () => ({
+  sleep: (ms?: number) => slackSleepMock(ms),
+}));
+
 import { expectPairingReplyText } from "../../../test/helpers/pairing-reply.js";
 import {
   defaultSlackTestConfig,
@@ -31,6 +38,8 @@ const { sendMock, replyMock, reactMock, upsertPairingRequestMock } = slackTestSt
 beforeEach(() => {
   resetInboundDedupe();
   resetSlackTestState(defaultSlackTestConfig());
+  slackSleepMock.mockReset();
+  slackSleepMock.mockImplementation(async () => {});
 });
 
 describe("monitorSlackProvider tool results", () => {
@@ -450,6 +459,135 @@ describe("monitorSlackProvider tool results", () => {
       thread_ts: "123",
       status: "",
     });
+  });
+
+  it("sends an in-thread fallback when preview partials were emitted without any delivered reply", async () => {
+    setDirectMessageReplyMode("all");
+    slackTestState.config = {
+      ...slackTestState.config,
+      channels: {
+        ...(slackTestState.config.channels as Record<string, unknown>),
+        slack: {
+          ...(slackTestState.config.channels as { slack?: Record<string, unknown> })?.slack,
+          streaming: "progress",
+        },
+      },
+    };
+    replyMock.mockImplementation(async (...args: unknown[]) => {
+      const opts = (args[1] ?? {}) as {
+        onPartialReply?: (payload: { text?: string }) => Promise<void> | void;
+      };
+      await opts.onPartialReply?.({ text: "drafting..." });
+      return undefined;
+    });
+
+    await runSlackMessageOnce(monitorSlackProvider, {
+      event: makeSlackMessageEvent(),
+    });
+    await flush();
+    await flush();
+    await flush();
+
+    const fallbackText =
+      "I am still here. I could not complete that reply yet; retrying now in this same thread.";
+    const statusText =
+      "Status update: still waiting on a complete final reply for this turn. Please retry your last message if it does not arrive shortly.";
+    const fallbackCall = sendMock.mock.calls.find(
+      (call) => typeof call[1] === "string" && call[1].includes(fallbackText),
+    );
+    const delayedStatusCall = sendMock.mock.calls.find(
+      (call) => typeof call[1] === "string" && call[1].includes(statusText),
+    );
+    expect(fallbackCall).toBeDefined();
+    expect(delayedStatusCall).toBeDefined();
+    expect(fallbackCall?.[2]).toMatchObject({ threadTs: "123" });
+    expect(delayedStatusCall?.[2]).toMatchObject({ threadTs: "123" });
+  });
+
+  it("does not send no-final fallback for tool-only progress when no final is intentionally absent", async () => {
+    setDirectMessageReplyMode("all");
+    replyMock.mockImplementation(async (...args: unknown[]) => {
+      const opts = (args[1] ?? {}) as {
+        onPartialReply?: (payload: { text?: string }) => Promise<void> | void;
+      };
+      await opts.onPartialReply?.({ text: "drafting..." });
+      return undefined;
+    });
+
+    await runSlackMessageOnce(monitorSlackProvider, {
+      event: makeSlackMessageEvent(),
+    });
+
+    const keepaliveText =
+      "I am still here. I could not complete that reply yet; retrying now in this same thread.";
+    const statusText =
+      "Status update: still waiting on a complete final reply for this turn. Please retry your last message if it does not arrive shortly.";
+    const keepaliveCall = sendMock.mock.calls.find(
+      (call) => typeof call[1] === "string" && call[1] === keepaliveText,
+    );
+    const statusCall = sendMock.mock.calls.find(
+      (call) => typeof call[1] === "string" && call[1] === statusText,
+    );
+    expect(keepaliveCall).toBeUndefined();
+    expect(statusCall).toBeUndefined();
+  });
+
+  it("does not send no-final fallback when block streaming partials were followed by block replies", async () => {
+    setDirectMessageReplyMode("all");
+    replyMock.mockImplementation(async (...args: unknown[]) => {
+      const opts = (args[1] ?? {}) as {
+        onPartialReply?: (payload: { text?: string }) => Promise<void> | void;
+        onBlockReply?: (payload: { text?: string }) => Promise<void> | void;
+      };
+      await opts.onPartialReply?.({ text: "drafting..." });
+      await opts.onBlockReply?.({ text: "final streamed block" });
+      return undefined;
+    });
+
+    await runSlackMessageOnce(monitorSlackProvider, {
+      event: makeSlackMessageEvent(),
+    });
+
+    const keepaliveText =
+      "I am still here. I could not complete that reply yet; retrying now in this same thread.";
+    const statusText =
+      "Status update: still waiting on a complete final reply for this turn. Please retry your last message if it does not arrive shortly.";
+    const keepaliveCall = sendMock.mock.calls.find(
+      (call) => typeof call[1] === "string" && call[1] === keepaliveText,
+    );
+    const statusCall = sendMock.mock.calls.find(
+      (call) => typeof call[1] === "string" && call[1] === statusText,
+    );
+    expect(keepaliveCall).toBeUndefined();
+    expect(statusCall).toBeUndefined();
+  });
+
+  it("does not send no-final fallback when tool progress ends with intentional NO_REPLY", async () => {
+    setDirectMessageReplyMode("all");
+    replyMock.mockImplementation(async (...args: unknown[]) => {
+      const opts = (args[1] ?? {}) as {
+        onToolResult?: (payload: { text?: string }) => Promise<void> | void;
+      };
+      await opts.onToolResult?.({ text: "working..." });
+      return { text: "NO_REPLY" };
+    });
+
+    await runSlackMessageOnce(monitorSlackProvider, {
+      event: makeSlackMessageEvent(),
+    });
+
+    const keepaliveText =
+      "I am still here. I could not complete that reply yet; retrying now in this same thread.";
+    const statusText =
+      "Status update: still waiting on a complete final reply for this turn. Please retry your last message if it does not arrive shortly.";
+    const keepaliveCall = sendMock.mock.calls.find(
+      (call) => typeof call[1] === "string" && call[1] === keepaliveText,
+    );
+    const statusCall = sendMock.mock.calls.find(
+      (call) => typeof call[1] === "string" && call[1] === statusText,
+    );
+    expect(keepaliveCall).toBeUndefined();
+    expect(statusCall).toBeUndefined();
   });
 
   async function expectMentionPatternMessageAccepted(text: string): Promise<void> {

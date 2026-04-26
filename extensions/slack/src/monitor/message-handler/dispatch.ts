@@ -45,6 +45,7 @@ import {
   stopSlackStream,
 } from "../../streaming.js";
 import { resolveSlackThreadTargets } from "../../threading.js";
+import { sleep } from "../../utils/sleep.js";
 import { normalizeSlackAllowOwnerEntry } from "../allow-list.js";
 import { resolveStorePath, updateLastRoute } from "../config.runtime.js";
 import { escapeSlackMrkdwn } from "../mrkdwn.js";
@@ -59,8 +60,14 @@ import { createReplyDispatcherWithTyping, dispatchInboundMessage } from "../repl
 import { finalizeSlackPreviewEdit } from "./preview-finalize.js";
 import type { PreparedSlackMessage } from "./types.js";
 
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
+const SLACK_NO_FINAL_STATUS_DELAY_MS = 2500;
+const SLACK_NO_FINAL_KEEPALIVE_TEXT =
+  "I am still here. I could not complete that reply yet; retrying now in this same thread.";
+const SLACK_NO_FINAL_STATUS_TEXT =
+  "Status update: still waiting on a complete final reply for this turn. Please retry your last message if it does not arrive shortly.";
+
+function hasMedia(payload: ReplyPayload): boolean {
+  return resolveSendableOutboundReplyParts(payload).hasMedia;
 }
 
 // Slack reactions.add/remove expect shortcode names, not raw unicode emoji.
@@ -450,6 +457,7 @@ export async function dispatchPreparedSlackMessage(prepared: PreparedSlackMessag
   let streamSession: SlackStreamSession | null = null;
   let streamFailed = false;
   let usedReplyThreadTs: string | undefined;
+  let sawIntentionalSilentFinalSkip = false;
   let usedBlockReplyThreadTs: string | undefined;
   let observedReplyDelivery = false;
   const deliveryTracker = createSlackTurnDeliveryTracker();
@@ -854,6 +862,11 @@ export async function dispatchPreparedSlackMessage(prepared: PreparedSlackMessag
       runtime.error?.(danger(`slack ${info.kind} reply failed: ${formatErrorMessage(err)}`));
       replyPipeline.typingCallbacks?.onIdle?.();
     },
+    onSkip: (_payload, info) => {
+      if (info.kind === "final" && info.reason === "silent") {
+        sawIntentionalSilentFinalSkip = true;
+      }
+    },
   });
 
   const draftStream = shouldUseDraftStream
@@ -1054,12 +1067,48 @@ export async function dispatchPreparedSlackMessage(prepared: PreparedSlackMessag
     }
   }
 
+  const hasUnfinalizedPreviewOnly =
+    hasStreamedMessage && (counts.block ?? 0) === 0 && (counts.tool ?? 0) === 0;
+  const shouldSendNoFinalFallback =
+    !queuedFinal &&
+    (counts.final ?? 0) === 0 &&
+    hasUnfinalizedPreviewOnly &&
+    !sawIntentionalSilentFinalSkip;
+  let sentEmptyFallback = false;
+  if (shouldSendNoFinalFallback) {
+    await draftStream?.clear();
+    const resolveFallbackThreadTs = () => usedReplyThreadTs ?? statusThreadTs;
+    try {
+      await deliverNormally({
+        payload: { text: SLACK_NO_FINAL_KEEPALIVE_TEXT },
+        kind: "final",
+        forcedThreadTs: resolveFallbackThreadTs(),
+      });
+      sentEmptyFallback = true;
+      void (async () => {
+        await sleep(SLACK_NO_FINAL_STATUS_DELAY_MS);
+        try {
+          await deliverNormally({
+            payload: { text: SLACK_NO_FINAL_STATUS_TEXT },
+            kind: "final",
+            forcedThreadTs: resolveFallbackThreadTs(),
+          });
+        } catch (err) {
+          runtime.error?.(danger(`slack delayed fallback status failed: ${String(err)}`));
+        }
+      })();
+    } catch (err) {
+      runtime.error?.(danger(`slack final fallback failed: ${String(err)}`));
+    }
+  }
+
   const anyReplyDelivered =
     observedReplyDelivery ||
     queuedFinal ||
     streamFallbackDelivered ||
     (counts.block ?? 0) > 0 ||
-    (counts.final ?? 0) > 0;
+    (counts.final ?? 0) > 0 ||
+    sentEmptyFallback;
 
   if (statusReactionsEnabled) {
     if (dispatchError) {
