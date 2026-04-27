@@ -460,6 +460,14 @@ export async function pruneOrphanedTranscripts(
     preservedCanonicalPaths.add(canonicalizePathForOrphanComparison(candidatePath));
   }
 
+  // `readdir({ recursive: true })` follows symlinked subdirectories, so a
+  // symlink under `sessionsDir` can surface `.jsonl` files whose realpath is
+  // outside the tree entirely. If we relied only on `preservedPaths` matching,
+  // those files would be unlinked at their canonical (out-of-tree) location.
+  // Pin a containment guard against the canonical sessionsDir so the prune
+  // scope can never escape the directory the caller intended.
+  const canonicalSessionsDir = canonicalizePathForOrphanComparison(sessionsDir);
+
   let dirents: fs.Dirent[];
   try {
     dirents = await fs.promises.readdir(sessionsDir, {
@@ -508,6 +516,15 @@ export async function pruneOrphanedTranscripts(
     // alias path we walk.
     const canonicalCandidatePath = canonicalizePathForOrphanComparison(candidate.filePath);
     if (preservedCanonicalPaths.has(canonicalCandidatePath)) {
+      return null;
+    }
+    // Containment guard: refuse to consider a file whose canonical path
+    // escapes `sessionsDir` (a symlinked subdir under the dir can otherwise
+    // surface unrelated `.jsonl` files whose realpath is elsewhere on the
+    // filesystem). `path.relative` returning a `..`-prefixed or absolute
+    // string both indicate the candidate is not under the canonical root.
+    const relToRoot = path.relative(canonicalSessionsDir, canonicalCandidatePath);
+    if (relToRoot === "" || relToRoot.startsWith("..") || path.isAbsolute(relToRoot)) {
       return null;
     }
     let stat: Awaited<ReturnType<typeof fs.promises.stat>>;

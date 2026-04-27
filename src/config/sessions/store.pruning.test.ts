@@ -333,6 +333,41 @@ describe("pruneOrphanedTranscripts", () => {
     expect(remaining).toContain("empty-subdir");
   });
 
+  it("refuses to unlink files that physically live outside sessionsDir (symlinked subdir containment)", async () => {
+    // readdir({ recursive: true }) follows symlinked subdirectories. If an
+    // attacker (or an accidental symlink) places a link inside sessionsDir
+    // pointing to a directory elsewhere on the filesystem, .jsonl files there
+    // would surface in our walk. Their canonical path is outside sessionsDir,
+    // so the containment guard must skip them rather than unlink the real
+    // file at its outside-the-tree realpath.
+    const outsideDir = await fixtureSuite.createCaseDir("outside-tree");
+    const outsideOrphanName = "outside-orphan";
+    const outsideOrphanPath = path.join(outsideDir, `${outsideOrphanName}.jsonl`);
+    const header = {
+      type: "session",
+      version: 1,
+      id: outsideOrphanName,
+      timestamp: new Date().toISOString(),
+    };
+    await fs.writeFile(outsideOrphanPath, `${JSON.stringify(header)}\n`, "utf-8");
+    const oldMtime = new Date(Date.now() - 60 * DAY_MS);
+    await fs.utimes(outsideOrphanPath, oldMtime, oldMtime);
+
+    // Symlink the outside dir into sessionsDir as a subdirectory; readdir
+    // recursive will walk into it and surface outside-orphan.jsonl.
+    await fs.symlink(outsideDir, path.join(testDir, "linked-elsewhere"));
+
+    const result = await pruneOrphanedTranscripts(testDir, [], {
+      mode: "enforce",
+      pruneAfterMs: 30 * DAY_MS,
+    });
+
+    // The candidate is outside the canonical sessionsDir — it must not be
+    // counted as pruned, and the file must still exist at its real location.
+    expect(result.pruned).toBe(0);
+    await expect(fs.stat(outsideOrphanPath)).resolves.toBeDefined();
+  });
+
   it("defensively skips *.checkpoint.*.jsonl snapshots even when not in preservedPaths", async () => {
     // Compaction-checkpoint snapshots written by session-compaction-checkpoints
     // are referenced from entry.compactionCheckpoints[] rather than
