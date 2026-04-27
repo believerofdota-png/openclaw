@@ -728,7 +728,7 @@ extension TestChatTransportState {
         }
     }
 
-    @Test func acceptsSessionKeyMatchedAgentEventsWhileLocalRunIsPending() async throws {
+    @Test func gatesSessionKeyMatchedAgentEventsWhileLocalRunIsPending() async throws {
         let history = historyPayload(sessionId: "sess-main")
         let (transport, vm) = await makeViewModel(historyResponses: [history])
         try await loadAndWaitBootstrap(vm: vm, sessionId: "sess-main")
@@ -738,19 +738,19 @@ extension TestChatTransportState {
         emitAssistantText(
             transport: transport,
             runId: "server-run-different",
-            text: "session-key stream still visible",
+            text: "session-key stream from another client",
             sessionKey: "agent:main:main")
         emitToolStart(
             transport: transport,
             runId: "server-run-different",
             sessionKey: "agent:main:main")
 
-        try await waitUntil("assistant stream visible via session key during local pending run") {
-            await MainActor.run { vm.streamingAssistantText == "session-key stream still visible" }
-        }
-        try await waitUntil("tool call visible via session key during local pending run") {
-            await MainActor.run { vm.pendingToolCalls.count == 1 }
-        }
+        // While a local run is in flight, another client's events for the same
+        // session must not overwrite the local streaming UI even if the
+        // sessionKey matches.
+        try? await Task.sleep(nanoseconds: 150_000_000)
+        #expect(await MainActor.run { vm.streamingAssistantText } == nil)
+        #expect(await MainActor.run { vm.pendingToolCalls.count } == 0)
     }
 
     @Test func loadIsIdempotentDuringActiveStream() async throws {
