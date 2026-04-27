@@ -240,6 +240,11 @@ import {
 } from "../compaction-successor-transcript.js";
 import { configureEmbeddedAttemptHttpRuntime } from "./attempt-http-runtime.js";
 import {
+  resolveToolStrictnessMode,
+  type ToolStrictnessRepairEvent,
+} from "../../tool-strictness.js";
+import type { ToolStrictnessReport } from "../tool-strictness-report.types.js";
+import {
   assembleAttemptContextEngine,
   buildLoopPromptCacheInfo,
   buildContextEnginePromptCacheInfo,
@@ -290,6 +295,8 @@ import {
   wrapStreamFnRepairMalformedToolCallArguments,
 } from "./attempt.tool-call-argument-repair.js";
 import {
+  type ToolCallCompatibilityObservation,
+  type ToolUseReplayDiagnosticEvent,
   sanitizeReplayToolCallIdsForStream,
   wrapStreamFnSanitizeMalformedToolCalls,
   wrapStreamFnTrimToolCallNames,
@@ -1807,19 +1814,58 @@ export async function runEmbeddedAttempt(
         return innerStreamFn(model, context, options);
       };
 
+      const toolStrictnessMode = resolveToolStrictnessMode({
+        env: process.env,
+      });
+
       // Some models emit tool names with surrounding whitespace (e.g. " read ").
       // pi-agent-core dispatches tool calls with exact string matching, so normalize
       // names on the live response stream before tool execution.
+      const collectToolStrictnessObservation = (event: ToolCallCompatibilityObservation) => {
+        toolStrictnessReport.compatibilityObservations.push(event);
+        if (!log.isEnabled("debug")) {
+          return;
+        }
+        log.debug(
+          `tool strictness observation: kind=${event.kind} from=${event.from} to=${event.to} phase=${event.phase} mode=${event.mode}`,
+        );
+      };
+
+      const collectToolUseReplayDiagnostic = (event: ToolUseReplayDiagnosticEvent) => {
+        toolStrictnessReport.toolUseDiagnostics.push(event);
+        if (!log.isEnabled("debug")) {
+          return;
+        }
+        log.debug(
+          `tool strictness diagnostic: kind=${event.kind} reason=${event.reason} provider=${event.provider} embedded=${event.hasEmbeddedToolResult} toolUses=${event.toolUseCount} phase=${event.phase} mode=${event.mode}`,
+        );
+      };
+
+      const collectToolStrictnessRepair = (event: ToolStrictnessRepairEvent) => {
+        toolStrictnessReport.repairs.push(event);
+        if (!log.isEnabled("debug")) {
+          return;
+        }
+        log.debug(`tool strictness repair: ${JSON.stringify(event)}`);
+      };
+
       activeSession.agent.streamFn = wrapStreamFnSanitizeMalformedToolCalls(
         activeSession.agent.streamFn,
         allowedToolNames,
         transcriptPolicy,
+        {
+          mode: toolStrictnessMode,
+          onCompatibilityEvent: collectToolStrictnessObservation,
+          onToolUseReplayDiagnostic: collectToolUseReplayDiagnostic,
+          onRepairEvent: collectToolStrictnessRepair,
+        },
       );
       activeSession.agent.streamFn = wrapStreamFnTrimToolCallNames(
         activeSession.agent.streamFn,
         allowedToolNames,
         {
           unknownToolThreshold: resolveUnknownToolGuardThreshold(clientToolLoopDetection),
+          mode: toolStrictnessMode,
         },
       );
 
@@ -1999,6 +2045,11 @@ export async function runEmbeddedAttempt(
       }
 
       let yieldAborted = false;
+      const toolStrictnessReport: ToolStrictnessReport = {
+        compatibilityObservations: [],
+        toolUseDiagnostics: [],
+        repairs: [],
+      };
       const getAbortReason = (signal: AbortSignal): unknown =>
         "reason" in signal ? (signal as { reason?: unknown }).reason : undefined;
       const makeTimeoutAbortReason = (): Error => {
@@ -3238,6 +3289,7 @@ export async function runEmbeddedAttempt(
         bootstrapPromptWarningSignaturesSeen: bootstrapPromptWarning.warningSignaturesSeen,
         bootstrapPromptWarningSignature: bootstrapPromptWarning.signature,
         systemPromptReport,
+        toolStrictnessReport,
         finalPromptText,
         messagesSnapshot,
         assistantTexts,
