@@ -1,8 +1,8 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { normalizeOptionalLowercaseString } from "../shared/string-coerce.js";
 import { formatErrorMessage } from "./errors.js";
-import { triggerOpenClawRestart } from "./restart.js";
 import { detectRespawnSupervisor } from "./supervisor-markers.js";
+import { relaunchGatewayScheduledTask } from "./windows-task-restart.js";
 
 type RespawnMode = "spawned" | "supervised" | "disabled" | "failed";
 
@@ -32,6 +32,17 @@ function spawnDetachedGatewayProcess(): { child: ChildProcess; pid?: number } {
   return { child, pid: child.pid ?? undefined };
 }
 
+function relaunchWindowsScheduledTask(): GatewayRespawnResult | null {
+  const restart = relaunchGatewayScheduledTask(process.env);
+  if (!restart.ok) {
+    return {
+      mode: "failed",
+      detail: restart.detail ?? `${restart.method} restart failed`,
+    };
+  }
+  return null;
+}
+
 /**
  * Attempt to restart this process with a fresh PID.
  * - supervised environments (launchd/systemd/schtasks): caller should exit and let supervisor restart
@@ -48,12 +59,9 @@ export function restartGatewayProcessWithFreshPid(): GatewayRespawnResult {
     // Avoid detached kickstart/start handoffs here so restart timing stays tied
     // to launchd's native supervision rather than a second helper process.
     if (supervisor === "schtasks") {
-      const restart = triggerOpenClawRestart();
-      if (!restart.ok) {
-        return {
-          mode: "failed",
-          detail: restart.detail ?? `${restart.method} restart failed`,
-        };
+      const failed = relaunchWindowsScheduledTask();
+      if (failed) {
+        return failed;
       }
     }
     return { mode: "supervised" };
@@ -91,12 +99,9 @@ export function respawnGatewayProcessForUpdate(): GatewayUpdateRespawnResult {
   const supervisor = detectRespawnSupervisor(process.env);
   if (supervisor) {
     if (supervisor === "schtasks") {
-      const restart = triggerOpenClawRestart();
-      if (!restart.ok) {
-        return {
-          mode: "failed",
-          detail: restart.detail ?? `${restart.method} restart failed`,
-        };
+      const failed = relaunchWindowsScheduledTask();
+      if (failed) {
+        return failed;
       }
     }
     return { mode: "supervised" };
