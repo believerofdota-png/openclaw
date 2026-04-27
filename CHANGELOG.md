@@ -14,6 +14,7 @@ Docs: https://docs.openclaw.ai
 
 ### Changes
 
+- Gateway/restart: persist a file-backed pending-inbound store and active-turn record so messages captured during drain are replayed on restart and runs killed by force-restart or crash surface a recovery notice instead of disappearing silently. (#49431) Thanks @amittell.
 - Release: add first-class alpha prerelease support across version parsing, release workflows, package specs, published-package validation, plugin publish planning, and release docs.
 - Gateway/startup: skip plugin-backed auth-profile overlays during startup secrets preflight, reducing gateway readiness latency while keeping reload and OAuth recovery paths overlay-capable. (#68327) Thanks @JIRBOY.
 - Plugins/ClawHub: make diagnostics, onboarding, doctor repair, and channel setup prefer ClawHub installs while carrying ClawPack metadata through install records and npm fallback paths. Thanks @vincentkoc.
