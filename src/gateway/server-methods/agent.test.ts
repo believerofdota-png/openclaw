@@ -43,15 +43,6 @@ vi.mock("../../config/sessions.js", async () => {
   return {
     ...actual,
     updateSessionStore: mocks.updateSessionStore,
-    resolveAgentIdFromSessionKey: () => "main",
-    resolveExplicitAgentSessionKey: () => undefined,
-    resolveAgentMainSessionKey: ({
-      cfg,
-      agentId,
-    }: {
-      cfg?: { session?: { mainKey?: string } };
-      agentId: string;
-    }) => `agent:${agentId}:${cfg?.session?.mainKey ?? "main"}`,
   };
 });
 
@@ -70,7 +61,7 @@ vi.mock("../../config/config.js", async () => {
 });
 
 vi.mock("../../agents/agent-scope.js", () => ({
-  listAgentIds: () => ["main"],
+  listAgentIds: () => ["main", "mybot"],
   resolveAgentWorkspaceDir: (cfg: { agents?: { defaults?: { workspace?: string } } }) =>
     cfg?.agents?.defaults?.workspace ?? "/tmp/workspace",
   resolveAgentEffectiveModelPrimary: () => undefined,
@@ -251,10 +242,11 @@ function readLastAgentCommandCall():
   | {
       message?: string;
       sessionId?: string;
+      sessionKey?: string;
     }
   | undefined {
   return mocks.agentCommand.mock.calls.at(-1)?.[0] as
-    | { message?: string; sessionId?: string }
+    | { message?: string; sessionId?: string; sessionKey?: string }
     | undefined;
 }
 
@@ -1048,6 +1040,29 @@ describe("gateway agent handler", () => {
     expect(capturedEntry?.cliSessionIds).toBeUndefined();
     expect(capturedEntry?.claudeCliSessionId).toBeUndefined();
   });
+
+  it("does not force fresh agent sessionId runs onto the agent main session", async () => {
+    mocks.agentCommand.mockResolvedValue({
+      payloads: [{ text: "ok" }],
+      meta: { durationMs: 100 },
+    });
+
+    await invokeAgent(
+      {
+        message: "fresh session",
+        agentId: "mybot",
+        sessionId: "fresh-session",
+        idempotencyKey: "test-idem-fresh-session",
+      },
+      { reqId: "fresh-session-req" },
+    );
+
+    const call = readLastAgentCommandCall();
+    expect(call?.sessionId).toBe("fresh-session");
+    expect(call?.sessionKey).toBeUndefined();
+    expect(mocks.loadSessionEntry).not.toHaveBeenCalledWith("agent:mybot:main");
+  });
+
   it("prunes legacy main alias keys when writing a canonical session entry", async () => {
     mocks.loadSessionEntry.mockReturnValue({
       cfg: {

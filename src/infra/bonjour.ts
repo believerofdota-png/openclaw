@@ -79,7 +79,6 @@ type CiaoModule = {
 type BonjourCycle = {
   responder: BonjourResponder;
   services: Array<{ label: string; svc: BonjourService }>;
-  cleanupUnhandledRejection?: () => void;
 };
 
 type ServiceStateTracker = {
@@ -178,6 +177,7 @@ export async function startGatewayBonjourAdvertiser(
   const { getResponder, Protocol } = await loadCiaoModule();
   const restoreConsoleLog = installCiaoConsoleNoiseFilter();
   try {
+    let cleanupUnhandledRejection: (() => void) | undefined;
     // mDNS service instance names are single DNS labels; dots in hostnames (like
     // `Mac.localdomain`) can confuse some resolvers/browsers and break discovery.
     // Keep only the first label and normalize away a trailing `.local`.
@@ -245,12 +245,7 @@ export async function startGatewayBonjourAdvertiser(
         svc: gateway as unknown as BonjourService,
       });
 
-      const cleanupUnhandledRejection =
-        services.length > 0
-          ? registerUnhandledRejectionHandler(handleCiaoUnhandledRejection)
-          : undefined;
-
-      return { responder, services, cleanupUnhandledRejection };
+      return { responder, services };
     }
 
     async function stopCycle(cycle: BonjourCycle | null) {
@@ -282,8 +277,6 @@ export async function startGatewayBonjourAdvertiser(
         await cycle.responder.shutdown();
       } catch {
         /* ignore */
-      } finally {
-        cycle.cleanupUnhandledRejection?.();
       }
     }
 
@@ -336,6 +329,7 @@ export async function startGatewayBonjourAdvertiser(
 
     let stopped = false;
     let recreatePromise: Promise<void> | null = null;
+    cleanupUnhandledRejection = registerUnhandledRejectionHandler(handleCiaoUnhandledRejection);
     let cycle = createCycle();
     const stateTracker = new Map<string, ServiceStateTracker>();
     attachConflictListeners(cycle.services);
@@ -450,6 +444,7 @@ export async function startGatewayBonjourAdvertiser(
           await recreatePromise;
           await stopCycle(cycle);
         } finally {
+          cleanupUnhandledRejection?.();
           restoreConsoleLog();
         }
       },

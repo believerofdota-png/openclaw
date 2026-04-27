@@ -139,10 +139,12 @@ export function resolveSessionKeyForRequest(opts: {
   const mainKey = normalizeMainKey(sessionCfg?.mainKey);
   const explicitSessionKey =
     opts.sessionKey?.trim() ||
-    resolveExplicitAgentSessionKey({
-      cfg: opts.cfg,
-      agentId: opts.agentId,
-    });
+    (opts.sessionId
+      ? undefined
+      : resolveExplicitAgentSessionKey({
+          cfg: opts.cfg,
+          agentId: opts.agentId,
+        }));
   const storeAgentId = resolveAgentIdFromSessionKey(explicitSessionKey);
   const storePath = resolveStorePath(sessionCfg?.store, {
     agentId: storeAgentId,

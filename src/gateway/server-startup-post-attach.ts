@@ -118,7 +118,8 @@ export async function startGatewaySidecars(params: {
   logChannels: { info: (msg: string) => void; error: (msg: string) => void };
   startupTrace?: GatewayStartupTrace;
 }) {
-  await measureStartup(params.startupTrace, "sidecars.session-locks", async () => {
+  const fastGatewayStartup = process.env.OPENCLAW_GATEWAY_FAST_CONFIG === "1";
+  const cleanSessionLocks = async () => {
     try {
       const [{ resolveStateDir }, { resolveAgentSessionDirs }, { cleanStaleLockFiles }] =
         await Promise.all([
@@ -139,7 +140,14 @@ export async function startGatewaySidecars(params: {
     } catch (err) {
       params.log.warn(`session lock cleanup failed on startup: ${String(err)}`);
     }
-  });
+  };
+
+  if (fastGatewayStartup) {
+    void measureStartup(params.startupTrace, "sidecars.session-locks", cleanSessionLocks);
+    params.startupTrace?.mark("sidecars.session-locks.deferred");
+  } else {
+    await measureStartup(params.startupTrace, "sidecars.session-locks", cleanSessionLocks);
+  }
 
   await measureStartup(params.startupTrace, "sidecars.gmail-watch", async () => {
     if (params.cfg.hooks?.enabled && params.cfg.hooks.gmail?.account) {

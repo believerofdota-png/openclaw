@@ -27,6 +27,18 @@ export async function prepareGatewayPluginBootstrap(params: {
   minimalTestGateway: boolean;
   log: GatewayPluginBootstrapLog;
 }) {
+  const pluginBootstrapTraceEnabled = process.env.OPENCLAW_GATEWAY_STARTUP_TRACE === "1";
+  const fastGatewayStartup = process.env.OPENCLAW_GATEWAY_FAST_CONFIG === "1";
+  const pluginBootstrapStartedAt = Date.now();
+  const tracePluginBootstrapStage = (label: string, startedAt: number) => {
+    if (!pluginBootstrapTraceEnabled) {
+      return;
+    }
+    const completedAt = Date.now();
+    console.log(
+      `[gateway-startup-trace] pluginBootstrap.${label} stage_ms=${completedAt - startedAt} total_ms=${completedAt - pluginBootstrapStartedAt}`,
+    );
+  };
   const startupMaintenanceConfig =
     params.cfgAtStart.channels === undefined && params.startupRuntimeConfig.channels !== undefined
       ? {
@@ -36,21 +48,38 @@ export async function prepareGatewayPluginBootstrap(params: {
       : params.cfgAtStart;
 
   if (!params.minimalTestGateway) {
-    await Promise.all([
-      runChannelPluginStartupMaintenance({
+    const runChannelMaintenance = async () => {
+      const startedAt = Date.now();
+      await runChannelPluginStartupMaintenance({
         cfg: startupMaintenanceConfig,
         env: process.env,
         log: params.log,
-      }),
-      runStartupSessionMigration({
+      });
+      tracePluginBootstrapStage("runChannelPluginStartupMaintenance", startedAt);
+    };
+    const runSessionMigration = async () => {
+      const startedAt = Date.now();
+      await runStartupSessionMigration({
         cfg: params.cfgAtStart,
         env: process.env,
         log: params.log,
-      }),
-    ]);
+      });
+      tracePluginBootstrapStage("runStartupSessionMigration", startedAt);
+    };
+
+    if (fastGatewayStartup) {
+      const backgroundMaintenanceStartedAt = Date.now();
+      void Promise.allSettled([runChannelMaintenance(), runSessionMigration()]).then(() => {
+        tracePluginBootstrapStage("backgroundMaintenanceSettled", backgroundMaintenanceStartedAt);
+      });
+      tracePluginBootstrapStage("backgroundMaintenanceScheduled", backgroundMaintenanceStartedAt);
+    } else {
+      await Promise.all([runChannelMaintenance(), runSessionMigration()]);
+    }
   }
 
   initSubagentRegistry();
+  tracePluginBootstrapStage("initSubagentRegistry", pluginBootstrapStartedAt);
 
   const gatewayPluginConfigAtStart = params.minimalTestGateway
     ? params.cfgAtStart
@@ -60,6 +89,7 @@ export async function prepareGatewayPluginBootstrap(params: {
       }).config;
   const defaultAgentId = resolveDefaultAgentId(gatewayPluginConfigAtStart);
   const defaultWorkspaceDir = resolveAgentWorkspaceDir(gatewayPluginConfigAtStart, defaultAgentId);
+  tracePluginBootstrapStage("resolveGatewayPluginConfig", pluginBootstrapStartedAt);
   const deferredConfiguredChannelPluginIds = params.minimalTestGateway
     ? []
     : resolveConfiguredDeferredChannelPluginIds({
@@ -67,6 +97,7 @@ export async function prepareGatewayPluginBootstrap(params: {
         workspaceDir: defaultWorkspaceDir,
         env: process.env,
       });
+  tracePluginBootstrapStage("resolveConfiguredDeferredChannelPluginIds", pluginBootstrapStartedAt);
   const startupPluginIds = params.minimalTestGateway
     ? []
     : resolveGatewayStartupPluginIds({
@@ -75,6 +106,7 @@ export async function prepareGatewayPluginBootstrap(params: {
         workspaceDir: defaultWorkspaceDir,
         env: process.env,
       });
+  tracePluginBootstrapStage("resolveGatewayStartupPluginIds", pluginBootstrapStartedAt);
 
   const baseMethods = listGatewayMethods();
   const emptyPluginRegistry = createEmptyPluginRegistry();
@@ -82,6 +114,7 @@ export async function prepareGatewayPluginBootstrap(params: {
   let baseGatewayMethods = baseMethods;
 
   if (!params.minimalTestGateway) {
+    const loadStartupPluginsStartedAt = Date.now();
     ({ pluginRegistry, gatewayMethods: baseGatewayMethods } = loadGatewayStartupPlugins({
       cfg: gatewayPluginConfigAtStart,
       activationSourceConfig: params.cfgAtStart,
@@ -93,6 +126,7 @@ export async function prepareGatewayPluginBootstrap(params: {
       preferSetupRuntimeForChannelPlugins: deferredConfiguredChannelPluginIds.length > 0,
       suppressPluginInfoLogs: deferredConfiguredChannelPluginIds.length > 0,
     }));
+    tracePluginBootstrapStage("loadGatewayStartupPlugins", loadStartupPluginsStartedAt);
   } else {
     pluginRegistry = getActivePluginRegistry() ?? emptyPluginRegistry;
     setActivePluginRegistry(pluginRegistry);

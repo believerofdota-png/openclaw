@@ -20,6 +20,7 @@ const runtime: RuntimeEnv = {
 function mockConfig(storePath: string, overrides?: Partial<OpenClawConfig>) {
   loadConfig.mockReturnValue({
     agents: {
+      list: overrides?.agents?.list,
       defaults: {
         timeoutSeconds: 600,
         ...overrides?.agents?.defaults,
@@ -103,6 +104,38 @@ describe("agentCliCommand", () => {
       expect(agentCommand).not.toHaveBeenCalled();
       expect(runtime.log).toHaveBeenCalledWith("hello");
     });
+  });
+
+  it("uses an explicit agent session key when --agent and --session-id start a fresh session", async () => {
+    await withTempStore(
+      async () => {
+        mockGatewaySuccessReply();
+
+        await agentCliCommand(
+          {
+            message: "hi",
+            agent: "mybot",
+            sessionId: "fresh-session",
+          },
+          runtime,
+        );
+
+        expect(callGateway).toHaveBeenCalledTimes(1);
+        const request = callGateway.mock.calls[0]?.[0] as {
+          params?: { agentId?: string; sessionId?: string; sessionKey?: string };
+        };
+        expect(request.params).toMatchObject({
+          agentId: "mybot",
+          sessionId: "fresh-session",
+          sessionKey: "agent:mybot:explicit:fresh-session",
+        });
+      },
+      {
+        agents: {
+          list: [{ id: "main", default: true }, { id: "mybot" }],
+        },
+      },
+    );
   });
 
   it("falls back to embedded agent when gateway fails", async () => {

@@ -262,6 +262,52 @@ describe("startGatewayPostAttachRuntime", () => {
   });
 });
 
+describe("startGatewaySidecars", () => {
+  it("defers session lock cleanup in fast gateway mode", async () => {
+    process.env.OPENCLAW_GATEWAY_FAST_CONFIG = "1";
+    const { resolveAgentSessionDirs } = await import("../agents/session-dirs.js");
+    const { cleanStaleLockFiles } = await import("../agents/session-write-lock.js");
+
+    let releaseCleanup!: () => void;
+    const cleanupBlocked = new Promise<{ locks: []; cleaned: [] }>((resolve) => {
+      releaseCleanup = () => resolve({ locks: [], cleaned: [] });
+    });
+
+    vi.mocked(resolveAgentSessionDirs).mockResolvedValue([
+      "/tmp/openclaw-state/agents/main/sessions",
+    ]);
+    vi.mocked(cleanStaleLockFiles).mockReturnValue(cleanupBlocked);
+
+    const startChannels = vi.fn(async () => undefined);
+    const baseParams = createPostAttachParams({
+      startChannels,
+    });
+    let settled = false;
+    const sidecarsPromise = startGatewaySidecars({
+      cfg: { hooks: { internal: { enabled: false } } } as never,
+      pluginRegistry: baseParams.pluginRegistry,
+      defaultWorkspaceDir: baseParams.defaultWorkspaceDir,
+      deps: baseParams.deps,
+      startChannels: baseParams.startChannels,
+      log: baseParams.log,
+      logHooks: baseParams.logHooks,
+      logChannels: baseParams.logChannels,
+    }).then(() => {
+      settled = true;
+    });
+
+    await vi.waitFor(() => {
+      expect(settled).toBe(true);
+      expect(cleanStaleLockFiles).toHaveBeenCalledOnce();
+      expect(startChannels).toHaveBeenCalledOnce();
+    });
+
+    releaseCleanup();
+    await sidecarsPromise;
+    delete process.env.OPENCLAW_GATEWAY_FAST_CONFIG;
+  });
+});
+
 function createPostAttachRuntimeDeps(
   overrides: Partial<PostAttachRuntimeDeps> = {},
 ): PostAttachRuntimeDeps {

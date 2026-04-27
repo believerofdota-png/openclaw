@@ -363,6 +363,8 @@ describe("gateway bonjour advertiser", () => {
   it("recreates the advertiser when ciao gets stuck announcing", async () => {
     enableAdvertiserUnitMode();
     vi.useFakeTimers();
+    const cleanupUnhandledRejection = vi.fn();
+    registerUnhandledRejectionHandler.mockReturnValue(cleanupUnhandledRejection);
 
     const stateRef = { value: "announcing" };
     const events: string[] = [];
@@ -392,16 +394,19 @@ describe("gateway bonjour advertiser", () => {
 
     await vi.advanceTimersByTimeAsync(15_000);
 
+    expect(registerUnhandledRejectionHandler).toHaveBeenCalledTimes(1);
     expect(logWarn).toHaveBeenCalledWith(expect.stringContaining("restarting advertiser"));
     expect(createService).toHaveBeenCalledTimes(2);
     expect(advertise).toHaveBeenCalledTimes(2);
     expect(destroy).toHaveBeenCalledTimes(1);
     expect(shutdown).toHaveBeenCalledTimes(1);
     expect(events).toEqual(["advertise:1", "destroy", "advertise:2"]);
+    expect(cleanupUnhandledRejection).not.toHaveBeenCalled();
 
     await started.stop();
     expect(destroy).toHaveBeenCalledTimes(2);
     expect(shutdown).toHaveBeenCalledTimes(2);
+    expect(cleanupUnhandledRejection).toHaveBeenCalledTimes(1);
   });
 
   it("treats probing-to-announcing churn as one unhealthy window", async () => {
