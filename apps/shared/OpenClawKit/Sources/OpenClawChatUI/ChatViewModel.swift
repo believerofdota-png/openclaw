@@ -1041,12 +1041,13 @@ public final class OpenClawChatViewModel {
     }
 
     private func shouldAcceptAgentEvent(_ evt: OpenClawAgentEventPayload) -> Bool {
-        // Our own run's events are accepted only while they still belong to the
-        // currently selected session. Session switches clear pendingRuns, but an
-        // in-flight send can still remap to the server runId after the switch.
+        // The runId alone proves provenance for our active run: pendingRuns
+        // is scoped to the current session and cleared on switches. Re-checking
+        // sessionKey here drops streaming for non-main agents whose canonical
+        // form (e.g. "agent:weather:weather") the alias matcher does not yet
+        // equate with the local UI key.
         if self.pendingRuns.contains(evt.runId) {
-            guard let sessionKey = evt.sessionKey else { return true }
-            return Self.matchesCurrentSessionKey(incoming: sessionKey, current: self.sessionKey)
+            return true
         }
         // Session-key-matched events are accepted only when no local run is
         // pending.  While a local run is in flight, another client's events
