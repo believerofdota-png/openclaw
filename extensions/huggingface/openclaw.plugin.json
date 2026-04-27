@@ -2,6 +2,9 @@
   "id": "huggingface",
   "enabledByDefault": true,
   "providers": ["huggingface"],
+  "contracts": {
+    "imageGenerationProviders": ["huggingface"]
+  },
   "providerAuthEnvVars": {
     "huggingface": ["HUGGINGFACE_HUB_TOKEN", "HF_TOKEN"]
   },
