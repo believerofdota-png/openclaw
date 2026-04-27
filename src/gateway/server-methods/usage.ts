@@ -401,6 +401,21 @@ function addCostUsageTotals(
   target.missingCostEntries += source.missingCostEntries ?? 0;
 }
 
+function countInclusiveDays(startMs: number, endMs: number): number {
+  return Math.max(1, Math.floor((endMs - startMs) / DAY_MS) + 1);
+}
+
+function withCostUsageRangeDays(params: {
+  summary: CostUsageSummary;
+  startMs: number;
+  endMs: number;
+}): CostUsageSummary {
+  return {
+    ...params.summary,
+    days: countInclusiveDays(params.startMs, params.endMs),
+  };
+}
+
 function mergeCostUsageSummaries(params: {
   summaries: CostUsageSummary[];
   startMs: number;
@@ -423,7 +438,7 @@ function mergeCostUsageSummaries(params: {
 
   return {
     updatedAt: Date.now(),
-    days: Math.ceil((params.endMs - params.startMs) / DAY_MS) + 1,
+    days: countInclusiveDays(params.startMs, params.endMs),
     daily: Array.from(dailyByDate.values()).toSorted((a, b) => a.date.localeCompare(b.date)),
     totals,
   };
@@ -436,18 +451,28 @@ async function loadCostUsageSummaryForAgents(params: {
   agentIds: string[];
 }): Promise<CostUsageSummary> {
   if (params.agentIds.length === 0) {
-    return await loadCostUsageSummary({
+    const summary = await loadCostUsageSummary({
       startMs: params.startMs,
       endMs: params.endMs,
       config: params.config,
     });
+    return withCostUsageRangeDays({
+      summary,
+      startMs: params.startMs,
+      endMs: params.endMs,
+    });
   }
   if (params.agentIds.length === 1) {
-    return await loadCostUsageSummary({
+    const summary = await loadCostUsageSummary({
       startMs: params.startMs,
       endMs: params.endMs,
       config: params.config,
       agentId: params.agentIds[0],
+    });
+    return withCostUsageRangeDays({
+      summary,
+      startMs: params.startMs,
+      endMs: params.endMs,
     });
   }
 

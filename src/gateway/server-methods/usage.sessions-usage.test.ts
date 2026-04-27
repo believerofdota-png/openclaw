@@ -238,6 +238,7 @@ describe("usage.cost", () => {
       expect.objectContaining({ date: "2026-02-01", totalTokens: 30, totalCost: 3 }),
       expect.objectContaining({ date: "2026-02-02", totalTokens: 5, totalCost: 0.5 }),
     ]);
+    expect(summary.days).toBe(2);
     expect(summary.totals.totalTokens).toBe(35);
     expect(summary.totals.totalCost).toBe(3.5);
   });
