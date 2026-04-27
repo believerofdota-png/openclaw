@@ -103,7 +103,7 @@ import { __test, usageHandlers } from "./usage.js";
 
 const TEST_RUNTIME_CONFIG = {
   agents: {
-    list: [{ id: "main" }, { id: "opus" }],
+    list: [{ id: "ops", default: true }, { id: "opus" }],
   },
   session: {},
 };
@@ -143,6 +143,7 @@ async function runUsageCost(params: Record<string, unknown>) {
   await usageHandlers["usage.cost"]({
     respond,
     params,
+    context: { getRuntimeConfig: () => TEST_RUNTIME_CONFIG },
   } as unknown as Parameters<(typeof usageHandlers)["usage.cost"]>[0]);
   return respond;
 }
