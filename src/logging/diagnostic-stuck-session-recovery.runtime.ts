@@ -28,10 +28,10 @@ function recoveryKey(params: StuckSessionRecoveryParams): string | undefined {
 
 export async function recoverStuckDiagnosticSession(
   params: StuckSessionRecoveryParams,
-): Promise<void> {
+): Promise<boolean> {
   const key = recoveryKey(params);
   if (!key || recoveriesInFlight.has(key)) {
-    return;
+    return false;
   }
 
   recoveriesInFlight.add(key);
@@ -60,7 +60,7 @@ export async function recoverStuckDiagnosticSession(
             params.ageMs / 1000,
           )}s queueDepth=${params.queueDepth ?? 0}`,
         );
-        return;
+        return false;
       }
       aborted = abortEmbeddedPiRun(activeSessionId);
       if (aborted) {
@@ -77,7 +77,7 @@ export async function recoverStuckDiagnosticSession(
           params.sessionKey ?? "unknown"
         } age=${Math.round(params.ageMs / 1000)}s queueDepth=${params.queueDepth ?? 0}`,
       );
-      return;
+      return false;
     }
 
     if (!activeSessionId && sessionLane) {
@@ -88,7 +88,7 @@ export async function recoverStuckDiagnosticSession(
             params.sessionId ?? "unknown"
           } sessionKey=${params.sessionKey ?? "unknown"} age=${Math.round(params.ageMs / 1000)}s`,
         );
-        return;
+        return false;
       }
     }
 
@@ -102,12 +102,14 @@ export async function recoverStuckDiagnosticSession(
         } age=${Math.round(params.ageMs / 1000)}s aborted=${aborted} drained=${drained} released=${released}`,
       );
     }
+    return aborted || released > 0;
   } catch (err) {
     diag.warn(
       `stuck session recovery failed: sessionId=${params.sessionId ?? "unknown"} sessionKey=${
         params.sessionKey ?? "unknown"
       } err=${String(err)}`,
     );
+    return false;
   } finally {
     recoveriesInFlight.delete(key);
   }

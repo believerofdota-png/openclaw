@@ -133,6 +133,17 @@ export type DiagnosticSessionStuckEvent = DiagnosticBaseEvent & {
   queueDepth?: number;
 };
 
+export type DiagnosticSessionAbortedEvent = DiagnosticBaseEvent & {
+  type: "session.aborted";
+  sessionKey?: string;
+  sessionId?: string;
+  state: DiagnosticSessionState;
+  ageMs: number;
+  queueDepth?: number;
+  reason: "stuck-timeout";
+  recovered: boolean;
+};
+
 export type DiagnosticLaneEnqueueEvent = DiagnosticBaseEvent & {
   type: "queue.lane.enqueue";
   lane: string;
@@ -455,6 +466,7 @@ export type DiagnosticEventPayload =
   | DiagnosticMessageDeliveryErrorEvent
   | DiagnosticSessionStateEvent
   | DiagnosticSessionStuckEvent
+  | DiagnosticSessionAbortedEvent
   | DiagnosticLaneEnqueueEvent
   | DiagnosticLaneDequeueEvent
   | DiagnosticRunAttemptEvent
