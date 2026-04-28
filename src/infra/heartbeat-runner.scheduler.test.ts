@@ -368,23 +368,26 @@ describe("startHeartbeatRunner", () => {
     runner.stop();
   });
 
-  it("preserves explicit wake-now semantics within the configured interval", async () => {
-    useFakeHeartbeatTime();
+  it.each(["wake", "hook:wake"])(
+    "preserves explicit wake-now semantics for %s within the configured interval",
+    async (reason) => {
+      useFakeHeartbeatTime();
 
-    const runSpy = vi.fn().mockResolvedValue({ status: "ran", durationMs: 1 });
-    const runner = startDefaultRunner(runSpy);
-    const firstDueMs = resolveDueFromNow(0, 30 * 60_000, "main");
+      const runSpy = vi.fn().mockResolvedValue({ status: "ran", durationMs: 1 });
+      const runner = startDefaultRunner(runSpy);
+      const firstDueMs = resolveDueFromNow(0, 30 * 60_000, "main");
 
-    await vi.advanceTimersByTimeAsync(firstDueMs + 1);
-    expect(runSpy).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(firstDueMs + 1);
+      expect(runSpy).toHaveBeenCalledTimes(1);
 
-    requestHeartbeatNow({ reason: "wake", coalesceMs: 0 });
-    await vi.advanceTimersByTimeAsync(1);
-    expect(runSpy).toHaveBeenCalledTimes(2);
-    expect(runSpy.mock.calls[1]?.[0]).toEqual(expect.objectContaining({ reason: "wake" }));
+      requestHeartbeatNow({ reason, coalesceMs: 0 });
+      await vi.advanceTimersByTimeAsync(1);
+      expect(runSpy).toHaveBeenCalledTimes(2);
+      expect(runSpy.mock.calls[1]?.[0]).toEqual(expect.objectContaining({ reason }));
 
-    runner.stop();
-  });
+      runner.stop();
+    },
+  );
 
   it("skips targeted non-interval wake when last run is within the configured interval", async () => {
     useFakeHeartbeatTime();
@@ -434,20 +437,27 @@ describe("startHeartbeatRunner", () => {
   it("fires immediately when scheduleNext detects an overdue interval", async () => {
     useFakeHeartbeatTime();
 
-    const runSpy = vi.fn().mockResolvedValue({ status: "ran", durationMs: 1 });
+    const runSpy = vi
+      .fn()
+      .mockResolvedValueOnce({ status: "skipped", reason: "disabled" })
+      .mockResolvedValue({ status: "ran", durationMs: 1 });
     const runner = startDefaultRunner(runSpy);
+    const firstDueMs = resolveDueFromNow(0, 30 * 60_000, "main");
 
-    // Advance the clock past the 30m interval WITHOUT firing timers,
+    // Move wall time past the first due slot without executing the pending timer,
     // simulating App Nap / process suspension where the event loop was frozen.
-    vi.advanceTimersByTime(90 * 60_000);
+    vi.setSystemTime(firstDueMs + 60_000);
 
-    // Trigger scheduleNext() via updateConfig — it will see nextDueMs is in the past
-    // and hit the delay === 0 overdue branch.
-    runner.updateConfig(heartbeatConfig());
+    // A wake that does not advance the schedule leaves nextDueMs in the past.
+    // The finally re-arm then hits the delay === 0 overdue branch.
+    requestHeartbeatNow({ reason: "manual", coalesceMs: 0 });
     await vi.advanceTimersByTimeAsync(1);
+    expect(runSpy).toHaveBeenCalledTimes(1);
+    expect(runSpy.mock.calls[0]?.[0]).toEqual(expect.objectContaining({ reason: "manual" }));
 
-    // The overdue detection should have fired a heartbeat immediately.
-    expect(runSpy).toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(runSpy).toHaveBeenCalledTimes(2);
+    expect(runSpy.mock.calls[1]?.[0]).toEqual(expect.objectContaining({ reason: "interval" }));
 
     runner.stop();
   });

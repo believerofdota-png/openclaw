@@ -1372,7 +1372,14 @@ export function startHeartbeatRunner(opts: {
       return false;
     }
     const reasonKind = resolveHeartbeatReasonKind(reason);
-    return reasonKind !== "manual" && reasonKind !== "wake" && reasonKind !== "hook";
+    switch (reasonKind) {
+      case "manual":
+      case "wake":
+      case "hook":
+        return false;
+      default:
+        return true;
+    }
   };
 
   const resolveLastRunElapsedMs = (agent: HeartbeatAgentState, now: number) =>
