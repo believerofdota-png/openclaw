@@ -76,6 +76,10 @@ export function assertSafeWindowsShellArgs(args, platform = process.platform) {
   );
 }
 
+export function prepareSpawnCommand(cmd, platform = process.platform) {
+  return shouldUseShellForCommand(cmd, platform) ? `"${cmd}"` : cmd;
+}
+
 function resolveSpawnCall(cmd, args, envOverride) {
   const useShell = shouldUseShellForCommand(cmd);
   if (useShell) {
@@ -83,7 +87,8 @@ function resolveSpawnCall(cmd, args, envOverride) {
     // Node.js v24 DEP0190: passing args array with shell:true triggers a deprecation
     // warning because args are concatenated without shell-escaping. Fold args into
     // the command string instead — assertSafeWindowsShellArgs already validated them.
-    const file = args.length > 0 ? `${cmd} ${args.join(" ")}` : cmd;
+    const quotedCmd = prepareSpawnCommand(cmd);
+    const file = args.length > 0 ? `${quotedCmd} ${args.join(" ")}` : quotedCmd;
     return { file, args: [], options: { cwd: uiDir, stdio: "inherit", env: envOverride ?? process.env, shell: true } };
   }
   return { file: cmd, args, options: { cwd: uiDir, stdio: "inherit", env: envOverride ?? process.env } };
