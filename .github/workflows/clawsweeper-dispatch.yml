@@ -41,6 +41,14 @@ jobs:
             --argjson item_number "$ITEM_NUMBER" \
             --arg item_kind "$ITEM_KIND" \
             '{event_type:"clawsweeper_item",client_payload:{target_repo:$target_repo,item_number:$item_number,item_kind:$item_kind}}')"
-          gh api repos/openclaw/clawsweeper/dispatches \
+          if output="$(gh api repos/openclaw/clawsweeper/dispatches \
             --method POST \
-            --input - <<< "$payload"
+            --input - <<< "$payload" 2>&1)"; then
+            exit 0
+          fi
+          if grep -qi "API rate limit exceeded" <<< "$output"; then
+            echo "::notice::Skipping ClawSweeper dispatch because the dispatch token is rate limited."
+            exit 0
+          fi
+          printf '%s\n' "$output" >&2
+          exit 1
