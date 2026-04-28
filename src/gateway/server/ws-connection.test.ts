@@ -134,7 +134,7 @@ describe("attachGatewayWsConnectionHandler", () => {
       resolvedAuth: createResolvedAuth("token"),
       gatewayMethods: [],
       events: [],
-      refreshHealthSnapshot: vi.fn(),
+      refreshHealthSnapshot: vi.fn(async () => ({}) as never),
       logGateway: createLogger() as never,
       logHealth: createLogger() as never,
       logWsControl: createLogger() as never,
@@ -166,5 +166,66 @@ describe("attachGatewayWsConnectionHandler", () => {
 
     expect(registered).toBe(false);
     expect(clients.size).toBe(0);
+  });
+
+  it("keeps local OpenClaw desktop preauth closes out of warning logs", () => {
+    const listeners = new Map<string, (...args: unknown[]) => void>();
+    const wss = {
+      on: vi.fn((event: string, handler: (...args: unknown[]) => void) => {
+        listeners.set(event, handler);
+      }),
+    } as unknown as WebSocketServer;
+    const socket = Object.assign(new EventEmitter(), {
+      _socket: {
+        remoteAddress: "127.0.0.1",
+        remotePort: 1234,
+        localAddress: "127.0.0.1",
+        localPort: 5678,
+      },
+      send: vi.fn(),
+      close: vi.fn(),
+    });
+    const upgradeReq = {
+      headers: {
+        host: "127.0.0.1:19001",
+        "user-agent": "OpenClaw/2026042590 CFNetwork/3860 Darwin/25.2.0",
+      },
+      socket: { localAddress: "127.0.0.1" },
+    };
+    const logWsControl = createLogger();
+
+    attachGatewayWsConnectionHandler({
+      wss,
+      clients: new Set(),
+      preauthConnectionBudget: { release: vi.fn() } as never,
+      port: 19001,
+      canvasHostEnabled: false,
+      resolvedAuth: createResolvedAuth("token"),
+      gatewayMethods: [],
+      events: [],
+      refreshHealthSnapshot: vi.fn(async () => ({}) as never),
+      logGateway: createLogger() as never,
+      logHealth: createLogger() as never,
+      logWsControl: logWsControl as never,
+      extraHandlers: {},
+      broadcast: vi.fn(),
+      buildRequestContext: () =>
+        ({
+          unsubscribeAllSessionEvents: vi.fn(),
+          nodeRegistry: { unregister: vi.fn() },
+          nodeUnsubscribeAll: vi.fn(),
+        }) as never,
+    });
+
+    const onConnection = listeners.get("connection");
+    expect(onConnection).toBeTypeOf("function");
+    onConnection?.(socket, upgradeReq);
+    socket.emit("close", 1001, Buffer.from(""));
+
+    expect(logWsControl.warn).not.toHaveBeenCalled();
+    expect(logWsControl.debug).toHaveBeenCalledWith(
+      expect.stringContaining("closed before connect"),
+      expect.objectContaining({ userAgent: expect.stringContaining("OpenClaw/") }),
+    );
   });
 });

@@ -1,4 +1,4 @@
-import { mkdirSync, writeFileSync, type RmOptions } from "node:fs";
+import { mkdirSync, realpathSync, writeFileSync, type RmOptions } from "node:fs";
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -9,7 +9,10 @@ export function createPluginSdkTestHarness(options?: { cleanup?: RmOptions }) {
   let caseId = 0;
 
   beforeAll(async () => {
-    fixtureRoot = await mkdtemp(path.join(tmpdir(), "openclaw-plugin-sdk-fixtures-"));
+    const fixtureRootParent = realpathSync.native(
+      process.env.OPENCLAW_TEST_HOME?.trim() || tmpdir(),
+    );
+    fixtureRoot = await mkdtemp(path.join(fixtureRootParent, "openclaw-plugin-sdk-fixtures-"));
   });
 
   afterAll(async () => {
@@ -53,6 +56,11 @@ export function createBundledPluginPublicSurfaceFixture(params: {
   const rootDir = params.createTempDirSync(params.prefix);
   mkdirSync(path.join(rootDir, "demo"), { recursive: true });
   writeFileSync(
+    path.join(rootDir, "demo", "openclaw.plugin.json"),
+    `${JSON.stringify({ id: "demo" }, null, 2)}\n`,
+    "utf8",
+  );
+  writeFileSync(
     path.join(rootDir, "demo", "api.js"),
     `export const marker = ${JSON.stringify(params.marker)};\n`,
     "utf8",
@@ -66,6 +74,11 @@ export function createThrowingBundledPluginPublicSurfaceFixture(params: {
 }) {
   const rootDir = params.createTempDirSync(params.prefix);
   mkdirSync(path.join(rootDir, "bad"), { recursive: true });
+  writeFileSync(
+    path.join(rootDir, "bad", "openclaw.plugin.json"),
+    `${JSON.stringify({ id: "bad" }, null, 2)}\n`,
+    "utf8",
+  );
   writeFileSync(
     path.join(rootDir, "bad", "api.js"),
     `throw new Error("plugin load failure");\n`,

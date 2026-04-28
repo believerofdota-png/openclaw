@@ -66,6 +66,8 @@ vi.mock("../config/paths.js", () => ({
   get isNixMode() {
     return configMocks.isNixMode.value;
   },
+  resolveStateDir: (env: NodeJS.ProcessEnv = process.env) =>
+    env.OPENCLAW_STATE_DIR ?? "/tmp/openclaw-test-state",
 }));
 
 vi.mock("../config/runtime-overrides.js", () => ({

@@ -186,4 +186,35 @@ describe("resolveGroupActivationFor", () => {
 
     expect(activation).toBe("always");
   });
+
+  it("lets group forceActivation override stale session activation", async () => {
+    const { storePath, cleanup } = await makeSessionStore({
+      [LEGACY_GROUP_SESSION_KEY]: {
+        groupActivation: "mention",
+      },
+    });
+    cleanups.push(cleanup);
+
+    const activation = await resolveGroupActivationFor({
+      cfg: {
+        channels: {
+          whatsapp: {
+            groups: {
+              [GROUP_CONVERSATION_ID]: {
+                forceActivation: "always",
+                requireMention: true,
+              },
+            },
+          },
+        },
+        session: { store: storePath },
+      } as never,
+      accountId: "default",
+      agentId: "main",
+      sessionKey: LEGACY_GROUP_SESSION_KEY,
+      conversationId: GROUP_CONVERSATION_ID,
+    });
+
+    expect(activation).toBe("always");
+  });
 });

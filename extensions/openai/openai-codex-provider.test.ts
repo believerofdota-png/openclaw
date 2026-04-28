@@ -457,7 +457,7 @@ describe("openai codex provider", () => {
     expect(model).toBeUndefined();
   });
 
-  it("augments catalog with gpt-5.5-pro and gpt-5.4 native metadata", () => {
+  it("augments catalog with gpt-5.5, gpt-5.5-pro, and gpt-5.4 native metadata", () => {
     const provider = buildOpenAICodexProviderPlugin();
 
     const entries = provider.augmentModelCatalog?.({
@@ -474,9 +474,11 @@ describe("openai codex provider", () => {
       ],
     } as never);
 
-    expect(entries).not.toContainEqual(
+    expect(entries).toContainEqual(
       expect.objectContaining({
         id: "gpt-5.5",
+        contextWindow: 400_000,
+        contextTokens: 272_000,
       }),
     );
     expect(entries).toContainEqual(

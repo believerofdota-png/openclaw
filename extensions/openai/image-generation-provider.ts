@@ -209,17 +209,8 @@ function appendOpenAIImageOptions(
 
 function resolveOpenAIImageRequestModel(
   req: Parameters<ImageGenerationProvider["generateImage"]>[0],
-  options?: { allowTransparentDefaultReroute?: boolean },
 ): string {
-  const model = req.model || DEFAULT_OPENAI_IMAGE_MODEL;
-  if (
-    options?.allowTransparentDefaultReroute === true &&
-    model === DEFAULT_OPENAI_IMAGE_MODEL &&
-    (req.providerOptions?.openai?.background ?? req.background) === "transparent"
-  ) {
-    return OPENAI_TRANSPARENT_BACKGROUND_IMAGE_MODEL;
-  }
-  return model;
+  return req.model || DEFAULT_OPENAI_IMAGE_MODEL;
 }
 
 function resolveNativeOpenAIImageSizesForModel(model: string): readonly string[] {
@@ -590,9 +581,7 @@ function logCodexImageAuthSelected(params: {
   authMode?: unknown;
   timeoutMs: number;
 }) {
-  const model = resolveOpenAIImageRequestModel(params.req, {
-    allowTransparentDefaultReroute: true,
-  });
+  const model = resolveOpenAIImageRequestModel(params.req);
   log.info(
     `image auth selected: provider=openai-codex mode=${sanitizeLogValue(
       params.authMode,
@@ -624,9 +613,7 @@ async function generateOpenAICodexImage(params: {
       transport: "http",
     });
 
-  const model = resolveOpenAIImageRequestModel(req, {
-    allowTransparentDefaultReroute: true,
-  });
+  const model = resolveOpenAIImageRequestModel(req);
   const count = resolveOpenAIImageCount(req.count);
   const sizeResolution = resolveOpenAIImageRequestSize({
     model,
@@ -795,9 +782,7 @@ export function buildOpenAIImageGenerationProvider(): ImageGenerationProvider {
           transport: "http",
         });
 
-      const model = resolveOpenAIImageRequestModel(req, {
-        allowTransparentDefaultReroute: publicOpenAIBaseUrl,
-      });
+      const model = resolveOpenAIImageRequestModel(req);
       const count = resolveOpenAIImageCount(req.count);
       const timeoutMs = resolveOpenAIImageTimeoutMs(req.timeoutMs, { isAzure });
       const sizeResolution = resolveOpenAIImageRequestSize({

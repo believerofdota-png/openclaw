@@ -156,6 +156,8 @@ export function createScopedVitestConfig(
     pool?: "forks" | "threads";
     passWithNoTests?: boolean;
     excludeUnitFastTests?: boolean;
+    globalSetup?: string[];
+    resolveAliases?: Array<{ find: string | RegExp; replacement: string }>;
     setupFiles?: string[];
     useNonIsolatedRunner?: boolean;
   },
@@ -181,12 +183,20 @@ export function createScopedVitestConfig(
       ...(options?.includeOpenClawRuntimeSetup === false ? [] : ["test/setup-openclaw-runtime.ts"]),
     ]),
   ].map(resolveRepoRootPath);
+  const globalSetup = (options?.globalSetup ?? []).map(resolveRepoRootPath);
+  const baseResolve = (base.resolve ?? {}) as { alias?: unknown };
+  const baseResolveAlias = Array.isArray(baseResolve.alias) ? baseResolve.alias : [];
+  const resolveAliases = [...baseResolveAlias, ...(options?.resolveAliases ?? [])];
   const useNonIsolatedRunner = options?.useNonIsolatedRunner ?? !isolate;
   const runner = useNonIsolatedRunner ? nonIsolatedRunnerPath : undefined;
   const scopedGroupOrder = resolveScopedProjectGroupOrder(options?.name, scopedDir, include);
 
   return defineConfig({
     ...base,
+    resolve: {
+      ...baseResolve,
+      alias: resolveAliases,
+    },
     test: {
       ...baseTest,
       ...(options?.deps ? { deps: options.deps } : {}),
@@ -194,6 +204,7 @@ export function createScopedVitestConfig(
       ...(options?.environment ? { environment: options.environment } : {}),
       isolate,
       ...(runner ? { runner } : { runner: undefined }),
+      ...(globalSetup.length > 0 ? { globalSetup } : {}),
       setupFiles,
       ...(resolvedScopedDir ? { dir: resolvedScopedDir } : {}),
       include: relativizeScopedPatterns(includeFromEnv ?? cliInclude ?? include, scopedDir),

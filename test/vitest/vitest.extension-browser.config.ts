@@ -17,6 +17,7 @@ export function createExtensionBrowserVitestConfig(
     {
       dir: "extensions",
       env,
+      isolate: true,
       name: "extension-browser",
       passWithNoTests: true,
       setupFiles: ["test/setup.extensions.ts"],

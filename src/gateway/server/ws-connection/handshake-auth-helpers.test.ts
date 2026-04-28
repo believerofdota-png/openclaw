@@ -607,7 +607,6 @@ describe("handshake auth helpers", () => {
         }),
       ).toBe(false);
     });
-
     it("allows silent metadata-upgrade for cli_container_local CLI clients", () => {
       expect(
         shouldAllowSilentLocalPairing({

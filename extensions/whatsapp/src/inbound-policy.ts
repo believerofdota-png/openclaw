@@ -36,6 +36,7 @@ export type ResolvedWhatsAppInboundPolicy = {
   isGroupSenderAllowed: (allowEntries: string[], sender?: string | null) => boolean;
   resolveConversationGroupPolicy: (conversationId: string) => ChannelGroupPolicy;
   resolveConversationRequireMention: (conversationId: string) => boolean;
+  resolveConversationForceActivation: (conversationId: string) => "always" | "mention" | undefined;
 };
 
 function resolveGroupConversationId(conversationId: string): string {
@@ -76,6 +77,32 @@ function buildResolvedWhatsAppGroupConfig(params: {
       },
     },
   } as OpenClawConfig;
+}
+
+function normalizeForceActivation(raw: unknown): "always" | "mention" | undefined {
+  if (typeof raw !== "string") {
+    return undefined;
+  }
+  const normalized = raw.trim().toLowerCase();
+  if (normalized === "always") {
+    return "always";
+  }
+  if (normalized === "mention" || normalized === "mentions") {
+    return "mention";
+  }
+  return undefined;
+}
+
+function resolveConversationForceActivation(params: {
+  groups: ResolvedWhatsAppAccount["groups"];
+  conversationId: string;
+}): "always" | "mention" | undefined {
+  const groupId = resolveGroupConversationId(params.conversationId);
+  const groups = params.groups ?? {};
+  const entry = groups[groupId] ?? groups[params.conversationId] ?? groups["*"];
+  return normalizeForceActivation(
+    (entry as { forceActivation?: unknown } | undefined)?.forceActivation,
+  );
 }
 
 export function resolveWhatsAppInboundPolicy(params: {
@@ -137,6 +164,11 @@ export function resolveWhatsAppInboundPolicy(params: {
         cfg: resolvedGroupCfg,
         channel: "whatsapp",
         groupId: resolveGroupConversationId(conversationId),
+      }),
+    resolveConversationForceActivation: (conversationId) =>
+      resolveConversationForceActivation({
+        groups: account.groups,
+        conversationId,
       }),
   };
 }

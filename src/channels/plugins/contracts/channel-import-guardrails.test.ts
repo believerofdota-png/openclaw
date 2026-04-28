@@ -1,4 +1,4 @@
-import { readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { GUARDED_EXTENSION_PUBLIC_SURFACE_BASENAMES } from "openclaw/plugin-sdk/plugin-test-contracts";
@@ -17,6 +17,12 @@ const bundledPluginRecords = loadPluginManifestRegistry({
 }).plugins.filter((plugin) => plugin.origin === "bundled");
 const bundledPluginRoots = new Map(
   bundledPluginRecords.map((plugin) => [plugin.id, plugin.rootDir] as const),
+);
+const bundledPluginSourceRoots = new Map(
+  bundledPluginRecords.map((plugin) => {
+    const sourceRoot = resolve(REPO_ROOT, BUNDLED_PLUGIN_ROOT_DIR, plugin.id);
+    return [plugin.id, existsSync(sourceRoot) ? sourceRoot : plugin.rootDir] as const;
+  }),
 );
 const BUNDLED_EXTENSION_IDS = [...bundledPluginRoots.keys()].toSorted(
   (left, right) => right.length - left.length,
@@ -46,7 +52,7 @@ const GUARDED_CHANNEL_EXTENSIONS = new Set([
   "zalouser",
 ]);
 function bundledPluginFile(pluginId: string, relativePath: string): string {
-  const rootDir = bundledPluginRoots.get(pluginId);
+  const rootDir = bundledPluginSourceRoots.get(pluginId);
   if (!rootDir) {
     throw new Error(`missing bundled plugin root for ${pluginId}`);
   }
@@ -344,7 +350,7 @@ function collectExtensionSourceFiles(): string[] {
   }
   extensionSourceFilesCache = bundledPluginRecords.flatMap((plugin) =>
     collectSourceFiles(undefined, {
-      rootDir: plugin.rootDir,
+      rootDir: bundledPluginSourceRoots.get(plugin.id) ?? plugin.rootDir,
       shouldSkipEntry: ({ entryName, normalizedFullPath }) =>
         classifyBundledExtensionSourcePath(normalizedFullPath).isTestLike ||
         entryName === "api.ts" ||
@@ -380,7 +386,7 @@ function collectCoreSourceFiles(): string[] {
 
 function collectExtensionFiles(extensionId: string): string[] {
   const cached = extensionFilesCache.get(extensionId);
-  const rootDir = bundledPluginRoots.get(extensionId);
+  const rootDir = bundledPluginSourceRoots.get(extensionId);
   if (!rootDir) {
     return [];
   }

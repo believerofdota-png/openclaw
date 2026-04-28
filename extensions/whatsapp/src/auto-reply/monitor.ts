@@ -20,7 +20,7 @@ import {
   WhatsAppConnectionController,
   type ManagedWhatsAppListener,
 } from "../connection-controller.js";
-import { attachWebInboxToSocket } from "../inbound/monitor.js";
+import { attachWebInboxToSocket, resolveWhatsAppGroupDebounceConfig } from "../inbound/monitor.js";
 import {
   newConnectionId,
   resolveHeartbeatSeconds,
@@ -261,7 +261,14 @@ export async function monitorWebChannel(
           return false;
         }
         if (msg.replyToId || msg.replyToBody) {
-          return false;
+          return (
+            msg.chatType === "group" &&
+            resolveWhatsAppGroupDebounceConfig({
+              cfg,
+              accountId: account.accountId,
+              msg,
+            }).scope === "conversation"
+          );
         }
         return !hasControlCommand(msg.body, cfg);
       };

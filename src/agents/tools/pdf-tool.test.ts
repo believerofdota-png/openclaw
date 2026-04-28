@@ -313,6 +313,37 @@ describe("createPdfTool", () => {
     });
   });
 
+  it("uses agents.defaults.pdfMaxBytesMb when maxBytesMb is omitted", async () => {
+    await withTempPdfAgentDir(async (agentDir) => {
+      const { loadSpy } = await stubPdfToolInfra(agentDir, {
+        provider: "anthropic",
+        input: ["text", "document"],
+      });
+      vi.spyOn(pdfNativeProviders, "anthropicAnalyzePdf").mockResolvedValue("native summary");
+      const cfg: OpenClawConfig = {
+        agents: {
+          defaults: {
+            pdfModel: { primary: ANTHROPIC_PDF_MODEL },
+            pdfMaxBytesMb: 50,
+          },
+        },
+      } as OpenClawConfig;
+      const tool = requirePdfTool((await loadCreatePdfTool())({ config: cfg, agentDir }));
+
+      await tool.execute("t1", {
+        prompt: "summarize",
+        pdf: "/tmp/legal.pdf",
+      });
+
+      expect(loadSpy).toHaveBeenCalledWith(
+        "/tmp/legal.pdf",
+        expect.objectContaining({
+          maxBytes: 50 * 1024 * 1024,
+        }),
+      );
+    });
+  });
+
   it("uses native PDF path without eager extraction", async () => {
     await withTempPdfAgentDir(async (agentDir) => {
       await stubPdfToolInfra(agentDir, { provider: "anthropic", input: ["text", "document"] });

@@ -99,6 +99,151 @@ export type MonitorWebInboxOptions = {
   disconnectRetryAbortSignal?: AbortSignal;
 };
 
+type WhatsAppGroupDebounceScope = "sender" | "conversation";
+type WhatsAppGroupDebounceConfig = {
+  scope: WhatsAppGroupDebounceScope;
+  debounceMs?: number;
+};
+type WhatsAppGroupConfigLike = {
+  debounceScope?: unknown;
+  debounceMs?: unknown;
+};
+type WhatsAppGroupsConfigLike = Record<string, WhatsAppGroupConfigLike | null | undefined>;
+
+function normalizeAccountId(value: string | undefined | null): string {
+  return value?.trim() || "default";
+}
+
+function normalizeDebounceMs(value: unknown): number | undefined {
+  if (typeof value !== "number" || !Number.isFinite(value)) {
+    return undefined;
+  }
+  return Math.max(0, Math.trunc(value));
+}
+
+function resolveConversationGroupId(
+  msg: Pick<WebInboundMessage, "chatId" | "conversationId" | "from">,
+) {
+  return msg.chatId || msg.conversationId || msg.from;
+}
+
+function resolveWhatsAppGroupConfigEntry(params: {
+  cfg: OpenClawConfig;
+  accountId: string;
+  groupId: string;
+}): WhatsAppGroupConfigLike | undefined {
+  const whatsapp = params.cfg.channels?.whatsapp as
+    | {
+        groups?: WhatsAppGroupsConfigLike;
+        accounts?: Record<string, { groups?: WhatsAppGroupsConfigLike } | null | undefined>;
+      }
+    | undefined;
+  const accountId = normalizeAccountId(params.accountId);
+  const accountGroups = whatsapp?.accounts?.[accountId]?.groups;
+  const defaultAccountGroups =
+    accountId === "default" ? undefined : whatsapp?.accounts?.default?.groups;
+  for (const groups of [accountGroups, defaultAccountGroups, whatsapp?.groups]) {
+    const exact = groups?.[params.groupId];
+    if (exact) {
+      return exact;
+    }
+    const wildcard = groups?.["*"];
+    if (wildcard) {
+      return wildcard;
+    }
+  }
+  return undefined;
+}
+
+export function resolveWhatsAppGroupDebounceConfig(params: {
+  cfg: OpenClawConfig;
+  accountId: string;
+  msg: Pick<WebInboundMessage, "accountId" | "chatType" | "chatId" | "conversationId" | "from">;
+}): WhatsAppGroupDebounceConfig {
+  if (params.msg.chatType !== "group") {
+    return { scope: "sender" };
+  }
+  const groupId = resolveConversationGroupId(params.msg);
+  const entry = resolveWhatsAppGroupConfigEntry({
+    cfg: params.cfg,
+    accountId: params.msg.accountId || params.accountId,
+    groupId,
+  });
+  const scope = entry?.debounceScope === "conversation" ? "conversation" : "sender";
+  const debounceMs = normalizeDebounceMs(entry?.debounceMs);
+  return debounceMs === undefined ? { scope } : { scope, debounceMs };
+}
+
+export function buildWhatsAppInboundDebounceKey(params: {
+  cfg: OpenClawConfig;
+  accountId: string;
+  msg: WebInboundMessage;
+}): string | null {
+  const accountId = normalizeAccountId(params.msg.accountId || params.accountId);
+  const conversationKey =
+    params.msg.chatType === "group" ? resolveConversationGroupId(params.msg) : params.msg.from;
+
+  if (params.msg.chatType === "group") {
+    const groupDebounce = resolveWhatsAppGroupDebounceConfig(params);
+    if (groupDebounce.scope === "conversation") {
+      return `${accountId}:${conversationKey}:conversation`;
+    }
+  }
+
+  const sender = params.msg.sender;
+  const senderKey =
+    params.msg.chatType === "group"
+      ? (getPrimaryIdentityId(sender ?? null) ??
+        params.msg.senderJid ??
+        params.msg.senderE164 ??
+        params.msg.senderName ??
+        params.msg.from)
+      : params.msg.from;
+  if (!senderKey) {
+    return null;
+  }
+  return `${accountId}:${conversationKey}:${senderKey}`;
+}
+
+function resolveEntrySenderKey(entry: WebInboundMessage): string {
+  return (
+    getPrimaryIdentityId(entry.sender ?? null) ??
+    entry.senderJid ??
+    entry.senderE164 ??
+    entry.senderName ??
+    entry.from
+  );
+}
+
+function sanitizeSenderLabel(value: string | undefined | null): string {
+  const label = (value ?? "")
+    .replace(/[\r\n\t]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  return label ? label.slice(0, 80) : "Unknown";
+}
+
+function resolveEntrySenderLabel(entry: WebInboundMessage): string {
+  return sanitizeSenderLabel(
+    entry.senderName ?? entry.sender?.name ?? entry.senderE164 ?? entry.senderJid ?? entry.from,
+  );
+}
+
+export function formatBatchedWhatsAppInboundBody(entries: readonly WebInboundMessage[]): string {
+  const bodies = entries.map((entry) => entry.body).filter(Boolean);
+  const senderKeys = new Set(entries.map(resolveEntrySenderKey).filter(Boolean));
+  if (senderKeys.size <= 1) {
+    return bodies.join("\n");
+  }
+  return entries
+    .map((entry) => {
+      const body = entry.body?.trim();
+      return body ? `${resolveEntrySenderLabel(entry)}: ${body}` : "";
+    })
+    .filter(Boolean)
+    .join("\n");
+}
+
 export async function attachWebInboxToSocket(
   options: MonitorWebInboxOptions & {
     sock: WASocket;
@@ -176,23 +321,19 @@ export async function attachWebInboxToSocket(
 
   const debouncer = createInboundDebouncer<QueuedInboundMessage>({
     debounceMs: options.debounceMs ?? 0,
-    buildKey: (msg) => {
-      const sender = msg.sender;
-      const senderKey =
-        msg.chatType === "group"
-          ? (getPrimaryIdentityId(sender ?? null) ??
-            msg.senderJid ??
-            msg.senderE164 ??
-            msg.senderName ??
-            msg.from)
-          : msg.from;
-      if (!senderKey) {
-        return null;
-      }
-      const conversationKey = msg.chatType === "group" ? msg.chatId : msg.from;
-      return `${msg.accountId}:${conversationKey}:${senderKey}`;
-    },
+    buildKey: (msg) =>
+      buildWhatsAppInboundDebounceKey({
+        cfg: options.cfg,
+        accountId: options.accountId,
+        msg,
+      }),
     shouldDebounce: options.shouldDebounce,
+    resolveDebounceMs: (msg) =>
+      resolveWhatsAppGroupDebounceConfig({
+        cfg: options.cfg,
+        accountId: options.accountId,
+        msg,
+      }).debounceMs,
     onFlush: async (entries) => {
       const last = entries.at(-1);
       if (!last) {
@@ -210,10 +351,7 @@ export async function attachWebInboxToSocket(
             mentioned.add(jid);
           }
         }
-        const combinedBody = entries
-          .map((entry) => entry.body)
-          .filter(Boolean)
-          .join("\n");
+        const combinedBody = formatBatchedWhatsAppInboundBody(entries);
         const combinedMessage: WebInboundMessage = {
           ...last,
           body: combinedBody,

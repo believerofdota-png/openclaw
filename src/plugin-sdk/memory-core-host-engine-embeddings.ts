@@ -42,11 +42,35 @@ export type EmbeddingBatchStatus = {
   error_file_id?: string | null;
 };
 
+export type EmbeddingInputTextPart = {
+  type: "text";
+  text: string;
+};
+
+export type EmbeddingInputInlineDataPart = {
+  type: "inline-data";
+  mimeType: string;
+  data: string;
+};
+
+export type EmbeddingInputPart = EmbeddingInputTextPart | EmbeddingInputInlineDataPart;
+
+export type EmbeddingInput = {
+  text: string;
+  parts?: EmbeddingInputPart[];
+};
+
+export type EmbeddingBatchExecutionParams = {
+  wait: boolean;
+  pollIntervalMs: number;
+  timeoutMs: number;
+  concurrency: number;
+  debug?: (message: string, data?: Record<string, unknown>) => void;
+};
+
 export type {
   BatchCompletionResult,
   BatchHttpClientConfig,
-  EmbeddingBatchExecutionParams,
-  EmbeddingInput,
   ProviderBatchOutputLine,
   RemoteEmbeddingClient,
   RemoteEmbeddingProviderId,

@@ -49,6 +49,14 @@ export async function resolveGroupActivationFor(params: {
     normalizedAccountId === DEFAULT_ACCOUNT_ID &&
     hasNamedWhatsAppAccounts(params.cfg) &&
     isActivationOnlyEntry(scopedEntry);
+  const policy = resolveWhatsAppInboundPolicy({
+    cfg: params.cfg,
+    accountId: params.accountId,
+  });
+  const forcedActivation = policy.resolveConversationForceActivation(params.conversationId);
+  if (forcedActivation) {
+    return forcedActivation;
+  }
   const activation =
     (ignoreScopedActivation ? undefined : scopedEntry?.groupActivation) ??
     legacyEntry?.groupActivation;
@@ -64,10 +72,7 @@ export async function resolveGroupActivationFor(params: {
       };
     });
   }
-  const requireMention = resolveWhatsAppInboundPolicy({
-    cfg: params.cfg,
-    accountId: params.accountId,
-  }).resolveConversationRequireMention(params.conversationId);
+  const requireMention = policy.resolveConversationRequireMention(params.conversationId);
   const defaultActivation = !requireMention ? "always" : "mention";
   return normalizeGroupActivation(activation) ?? defaultActivation;
 }

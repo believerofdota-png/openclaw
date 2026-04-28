@@ -6,6 +6,10 @@ import {
   type OpenClawConfig,
   resolveWhatsAppReactionLevel,
 } from "./channel-actions.runtime.js";
+import {
+  resolveWhatsAppAllowedReactions,
+  resolveWhatsAppWorkIntakeReaction,
+} from "./reaction-policy.js";
 
 function areWhatsAppAgentReactionsEnabled(params: { cfg: OpenClawConfig; accountId?: string }) {
   if (!params.cfg.channels?.whatsapp) {
@@ -56,6 +60,38 @@ export function resolveWhatsAppAgentReactionGuidance(params: {
     return undefined;
   }
   return resolved.agentReactionGuidance;
+}
+
+export function resolveWhatsAppAgentReactionExtraGuidance(params: {
+  cfg: OpenClawConfig;
+  accountId?: string;
+}): string[] {
+  if (!params.cfg.channels?.whatsapp) {
+    return [];
+  }
+  const guidance: string[] = [];
+  const allowedReactions = resolveWhatsAppAllowedReactions({
+    cfg: params.cfg,
+    accountId: params.accountId,
+  });
+  if (allowedReactions.length > 0) {
+    guidance.push(
+      `Allowed WhatsApp selected emojis: ${allowedReactions.join(" ")}. Use this same selected set for WhatsApp reactions and casual text emoji. Do not use substitutions or generic defaults outside this set.`,
+    );
+  }
+  const workIntakeReaction = resolveWhatsAppWorkIntakeReaction({
+    cfg: params.cfg,
+    accountId: params.accountId,
+  });
+  if (workIntakeReaction) {
+    guidance.push(
+      `For clear work intake that will require tools, source changes, document work, backend work, or waiting on the WhatsApp frontend, the default acknowledgment reaction is ${workIntakeReaction.emoji}.`,
+    );
+  }
+  guidance.push(
+    "Reactions apply in every WhatsApp session without exception: owner DMs, casual group chats, and formal working groups (project rooms, meeting rooms, accountability rooms) alike. A per-group custom system prompt does not suppress this. When a message genuinely lands (humor, warmth, sharp take, agreement, surprise, small win, confirmation, clear work intake), pick the emoji from the allowed set that fits the vibe and react. A well-timed reaction is preferred over silence or a filler acknowledgement line, even in formal contexts. In casual groups, an emoji can also be the entire text reply when that is cleaner than words. A reaction and a text emoji are separate choices: use one, the other, or both only when timing makes it feel human. For group reactions, pass participant from trusted conversation info sender_id for the reacted-to message; never use the group JID, your own JID, or a display name as participant. Do not chase coverage: skip routine turns, skip your own replies, and respect the per-sender cooldown.",
+  );
+  return guidance;
 }
 
 export function describeWhatsAppMessageActions(params: {

@@ -174,9 +174,9 @@ describe("projects vitest config", () => {
     expect(normalizeConfigPath(config.test.runner)).toBe("test/non-isolated-runner.ts");
   });
 
-  it("keeps the unit-fast lane on shared workers without the reset-heavy runner", () => {
+  it("keeps the unit-fast lane isolated without the reset-heavy runner", () => {
     const config = createUnitFastVitestConfig();
-    expect(config.test.isolate).toBe(false);
+    expect(config.test.isolate).toBe(true);
     expect(config.test.runner).toBeUndefined();
   });
 

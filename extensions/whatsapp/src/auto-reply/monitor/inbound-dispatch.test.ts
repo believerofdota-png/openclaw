@@ -162,6 +162,12 @@ describe("whatsapp inbound dispatch", () => {
       conversationId: "123@g.us",
       groupHistory: [],
       groupMemberRoster: new Map(),
+      groupMessageSignal: {
+        state: "low_signal_burst",
+        reason: "short_banter_without_task",
+        maxReplyLines: 2,
+        debug: { scope: "bot_bros" },
+      },
       msg: makeMsg({
         from: "123@g.us",
         chatType: "group",
@@ -188,6 +194,9 @@ describe("whatsapp inbound dispatch", () => {
       Timestamp: 1737158400000,
       SenderId: "+15550002222",
       SenderE164: "+15550002222",
+      GroupMessageSignalState: "low_signal_burst",
+      GroupMessageSignalReason: "short_banter_without_task",
+      GroupMessageSignalMaxReplyLines: 2,
       OriginatingChannel: "whatsapp",
       OriginatingTo: "123@g.us",
     });
@@ -432,6 +441,60 @@ describe("whatsapp inbound dispatch", () => {
     await deliver?.({ text: "final payload" }, { kind: "final" });
     expect(deliverReply).toHaveBeenCalledTimes(4);
     expect(rememberSentText).toHaveBeenCalledTimes(4);
+  });
+
+  it("suppresses overlong casual-vibe group text before WhatsApp delivery", async () => {
+    const deliverReply = vi.fn(async () => undefined);
+    const rememberSentText = vi.fn();
+
+    await dispatchBufferedReply({
+      deliverReply,
+      rememberSentText,
+      groupMessageSignalDecision: {
+        state: "casual_vibe",
+        reason: "bot_bros_casual_vibe",
+        maxReplyLines: 2,
+        debug: { scope: "bot_bros" },
+      },
+    });
+
+    const deliver = getCapturedDeliver();
+    expect(deliver).toBeTypeOf("function");
+
+    await deliver?.({ text: "line one\nline two\nline three" }, { kind: "final" });
+    await deliver?.(
+      {
+        text: "this is a long casual vibe paragraph that keeps going even though nobody asked for a breakdown and it would feel like shoar is filling the room with a little essay",
+      },
+      { kind: "final" },
+    );
+
+    expect(deliverReply).not.toHaveBeenCalled();
+    expect(rememberSentText).not.toHaveBeenCalled();
+  });
+
+  it("allows short casual-vibe group text under the signal cap", async () => {
+    const deliverReply = vi.fn(async () => undefined);
+    const rememberSentText = vi.fn();
+
+    await dispatchBufferedReply({
+      deliverReply,
+      rememberSentText,
+      groupMessageSignalDecision: {
+        state: "casual_vibe",
+        reason: "bot_bros_casual_vibe",
+        maxReplyLines: 2,
+        debug: { scope: "bot_bros" },
+      },
+    });
+
+    const deliver = getCapturedDeliver();
+    expect(deliver).toBeTypeOf("function");
+
+    await deliver?.({ text: "yeah this lands\ncleanly 💯" }, { kind: "final" });
+
+    expect(deliverReply).toHaveBeenCalledTimes(1);
+    expect(rememberSentText).toHaveBeenCalledTimes(1);
   });
 
   it("suppresses reasoning and compaction payloads before WhatsApp delivery", async () => {

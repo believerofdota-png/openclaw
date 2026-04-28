@@ -94,11 +94,24 @@ function isRichConsoleEnv(): boolean {
 }
 
 function getColorForConsole(): ChalkInstance {
-  const hasForceColor =
-    typeof process.env.FORCE_COLOR === "string" &&
-    process.env.FORCE_COLOR.trim().length > 0 &&
-    process.env.FORCE_COLOR.trim() !== "0";
-  if (process.env.NO_COLOR && !hasForceColor) {
+  const forceColor =
+    typeof process.env.FORCE_COLOR === "string" ? process.env.FORCE_COLOR.trim() : "";
+  const forcedLevel = (() => {
+    if (!forceColor) {
+      return null;
+    }
+    if (forceColor === "0") {
+      return 0;
+    }
+    if (forceColor === "2" || forceColor === "3") {
+      return Number(forceColor) as 2 | 3;
+    }
+    return 1;
+  })();
+  if (forcedLevel !== null) {
+    return new Chalk({ level: forcedLevel });
+  }
+  if (process.env.NO_COLOR) {
     return new Chalk({ level: 0 });
   }
   const hasTty = process.stdout.isTTY || process.stderr.isTTY;

@@ -84,6 +84,16 @@ beforeEach(() => {
   delete process.env.OPENCLAW_STATE_DIR;
 });
 
+function createPartialBundledPluginDir(prefix: string): string {
+  const dir = createTempDirSync(prefix);
+  fs.writeFileSync(
+    path.join(dir, "package.json"),
+    JSON.stringify({ name: "openclaw-test-bundled-surfaces", version: "0.0.0" }),
+    "utf8",
+  );
+  return dir;
+}
+
 afterEach(() => {
   vi.restoreAllMocks();
   for (const dir of trustedBundledFixtureDirs.splice(0)) {
@@ -123,9 +133,10 @@ describe("plugin-sdk facade runtime", () => {
       dirName: "demo",
       artifactBasename: "api.js",
     });
+    const realOverrideA = fs.realpathSync.native(overrideA);
     expect(fromA).toEqual({
-      modulePath: path.join(overrideA, "demo", "api.js"),
-      boundaryRoot: overrideA,
+      modulePath: path.join(realOverrideA, "demo", "api.js"),
+      boundaryRoot: realOverrideA,
     });
 
     useBundledPluginDirOverrideForTest(overrideB);
@@ -133,22 +144,23 @@ describe("plugin-sdk facade runtime", () => {
       dirName: "demo",
       artifactBasename: "api.js",
     });
+    const realOverrideB = fs.realpathSync.native(overrideB);
     expect(fromB).toEqual({
-      modulePath: path.join(overrideB, "demo", "api.js"),
-      boundaryRoot: overrideB,
+      modulePath: path.join(realOverrideB, "demo", "api.js"),
+      boundaryRoot: realOverrideB,
     });
   });
 
   it("falls back to package source surfaces when an override dir is partial", () => {
-    const overrideDir = createTrustedBundledFixtureRoot("openclaw-facade-runtime-empty-");
-    useBundledPluginDirOverrideForTest(overrideDir);
+    const overrideDir = createPartialBundledPluginDir("openclaw-facade-runtime-partial-");
+    process.env.OPENCLAW_BUNDLED_PLUGINS_DIR = overrideDir;
 
     const resolved = __testing.resolveFacadeModuleLocation({
       dirName: "browser",
       artifactBasename: "browser-maintenance.js",
     });
 
-    expect(resolved?.boundaryRoot).not.toBe(overrideDir);
+    expect(resolved?.boundaryRoot).not.toBe(fs.realpathSync.native(overrideDir));
     expect(resolved?.modulePath).toMatch(
       /(?:^|\/)(?:extensions|dist-runtime\/extensions)\/browser\/browser-maintenance\.(?:ts|js)$/u,
     );

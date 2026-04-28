@@ -15,7 +15,8 @@
     "src/plugin-sdk/**/*.ts",
     "src/video-generation/dashscope-compatible.ts",
     "src/video-generation/types.ts",
+    "packages/memory-host-sdk/src/**/*.ts",
     "src/types/**/*.d.ts"
   ],
-  "exclude": ["node_modules", "dist", "src/**/*.test.ts"]
+  "exclude": ["node_modules", "dist", "**/*.test.ts"]
 }

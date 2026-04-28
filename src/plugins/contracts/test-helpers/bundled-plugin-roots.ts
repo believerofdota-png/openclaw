@@ -1,10 +1,17 @@
-import { relative, resolve } from "node:path";
+import { existsSync } from "node:fs";
+import { dirname, relative, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { loadPluginManifestRegistry } from "../../manifest-registry.js";
+
+const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../../../..");
 
 const bundledPluginRoots = new Map(
   loadPluginManifestRegistry({ cache: true, config: {} })
     .plugins.filter((plugin) => plugin.origin === "bundled")
-    .map((plugin) => [plugin.id, plugin.rootDir] as const),
+    .map((plugin) => {
+      const sourceRoot = resolve(REPO_ROOT, "extensions", plugin.id);
+      return [plugin.id, existsSync(sourceRoot) ? sourceRoot : plugin.rootDir] as const;
+    }),
 );
 
 export function getBundledPluginRoots(): ReadonlyMap<string, string> {

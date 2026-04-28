@@ -13,7 +13,9 @@ const originalBundledPluginsDir = process.env.OPENCLAW_BUNDLED_PLUGINS_DIR;
 const originalPluginStageDir = process.env.OPENCLAW_PLUGIN_STAGE_DIR;
 
 function createTempDir(): string {
-  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "openclaw-public-surface-loader-"));
+  const tempDir = fs.realpathSync.native(
+    fs.mkdtempSync(path.join(os.tmpdir(), "openclaw-public-surface-loader-")),
+  );
   tempDirs.push(tempDir);
   return tempDir;
 }

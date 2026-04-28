@@ -17,10 +17,12 @@ import {
   handleStatusCommand,
   handleToolsCommand,
 } from "./commands-info.js";
+import { handleLeanCommand } from "./commands-lean.js";
 import { handleMcpCommand } from "./commands-mcp.js";
 import { handleModelsCommand } from "./commands-models.js";
 import { handlePluginCommand } from "./commands-plugin.js";
 import { handlePluginsCommand } from "./commands-plugins.js";
+import { handlePowernapCommand } from "./commands-powernap.js";
 import {
   handleAbortTrigger,
   handleActivationCommand,
@@ -49,6 +51,7 @@ export function loadCommandHandlers(): CommandHandler[] {
     handleUsageCommand,
     handleSessionCommand,
     handleRestartCommand,
+    handlePowernapCommand,
     handleTtsCommands,
     handleHelpCommand,
     handleCommandsListCommand,
@@ -59,6 +62,7 @@ export function loadCommandHandlers(): CommandHandler[] {
     handleAllowlistCommand,
     handleApproveCommand,
     handleContextCommand,
+    handleLeanCommand,
     handleExportSessionCommand,
     handleExportTrajectoryCommand,
     handleWhoamiCommand,

@@ -518,6 +518,192 @@ describe("applyGroupGating", () => {
     expect(result.shouldProcess).toBe(true);
   });
 
+  it("suppresses Brodie-targeted messages before always-on group activation can invoke the agent", async () => {
+    const cfg = makeConfig({
+      agents: { list: [{ id: "main", name: "shoar" }] },
+      channels: {
+        whatsapp: {
+          allowFrom: ["*"],
+          groups: { "*": { requireMention: false } },
+        },
+      },
+    });
+
+    const { result, groupHistories } = await runGroupGating({
+      cfg,
+      conversationId: "120363406331109499@g.us",
+      msg: createGroupMessage({
+        id: "bot-bros-brodie-task",
+        from: "120363406331109499@g.us",
+        conversationId: "120363406331109499@g.us",
+        chatId: "120363406331109499@g.us",
+        groupSubject: "bot-bros",
+        body: "Brodie summarize this",
+        senderName: "Abhay",
+        senderE164: "+817090966969",
+        selfJid: "919152233366@s.whatsapp.net",
+        selfLid: "57711827927237@lid",
+        selfE164: "+919152233366",
+      }),
+    });
+
+    expect(result.shouldProcess).toBe(false);
+    expect(groupHistories.get("whatsapp:default:group:120363406331109499@g.us")?.[0]?.body).toBe(
+      "Brodie summarize this",
+    );
+  });
+
+  it("allows explicit shoar pivots even when Brodie is mentioned", async () => {
+    const cfg = makeConfig({
+      agents: { list: [{ id: "main", name: "shoar" }] },
+      channels: {
+        whatsapp: {
+          allowFrom: ["*"],
+          groups: { "*": { requireMention: false } },
+        },
+      },
+    });
+
+    const { result } = await runGroupGating({
+      cfg,
+      msg: createGroupMessage({
+        body: "shoar, check what Brodie said",
+        groupSubject: "bot-bros",
+        selfJid: "919152233366@s.whatsapp.net",
+        selfLid: "57711827927237@lid",
+        selfE164: "+919152233366",
+      }),
+    });
+
+    expect(result.shouldProcess).toBe(true);
+  });
+
+  it("treats social self aliases as explicit self address even when mention gating is enabled", async () => {
+    const cfg = makeConfig({
+      agents: { list: [{ id: "main", name: "shoar" }] },
+      channels: {
+        whatsapp: {
+          allowFrom: ["*"],
+          groups: { "*": { requireMention: true } },
+        },
+      },
+    });
+
+    const { result } = await runGroupGating({
+      cfg,
+      conversationId: "120363406331109499@g.us",
+      msg: createGroupMessage({
+        from: "120363406331109499@g.us",
+        conversationId: "120363406331109499@g.us",
+        chatId: "120363406331109499@g.us",
+        body: "hey Kavish's Agent say boogie",
+        groupSubject: "bot-bros",
+        senderName: "Abhay",
+        senderE164: "+817090966969",
+        selfJid: "919152233366@s.whatsapp.net",
+        selfLid: "57711827927237@lid",
+        selfE164: "+919152233366",
+      }),
+    });
+
+    expect(result.shouldProcess).toBe(true);
+  });
+
+  it("treats spaced self-name spelling as explicit self address", async () => {
+    const cfg = makeConfig({
+      agents: { list: [{ id: "main", name: "shoar" }] },
+      channels: {
+        whatsapp: {
+          allowFrom: ["*"],
+          groups: { "*": { requireMention: true } },
+        },
+      },
+    });
+
+    const { result } = await runGroupGating({
+      cfg,
+      msg: createGroupMessage({
+        body: "s h o a r, can you respond to this?",
+        groupSubject: "bot-bros",
+        selfJid: "919152233366@s.whatsapp.net",
+        selfLid: "57711827927237@lid",
+        selfE164: "+919152233366",
+      }),
+    });
+
+    expect(result.shouldProcess).toBe(true);
+  });
+
+  it("suppresses inline replies to Brodie while preserving inline replies to shoar", async () => {
+    const cfg = makeConfig({
+      agents: { list: [{ id: "main", name: "shoar" }] },
+      channels: {
+        whatsapp: {
+          allowFrom: ["*"],
+          groups: { "*": { requireMention: false } },
+        },
+      },
+    });
+
+    const brodieReply = await runGroupGating({
+      cfg,
+      msg: createGroupMessage({
+        body: "do this",
+        groupSubject: "bot-bros",
+        selfJid: "919152233366@s.whatsapp.net",
+        selfLid: "57711827927237@lid",
+        selfE164: "+919152233366",
+        replyToId: "brodie-prev",
+        replyToBody: "brodie said something",
+        replyToSender: "brodie",
+        replyToSenderJid: "2710527070277@lid",
+      }),
+    });
+    expect(brodieReply.result.shouldProcess).toBe(false);
+
+    const shoarReply = await runGroupGating({
+      cfg,
+      msg: createGroupMessage({
+        body: "do this",
+        groupSubject: "bot-bros",
+        selfJid: "919152233366@s.whatsapp.net",
+        selfLid: "57711827927237@lid",
+        selfE164: "+919152233366",
+        replyToId: "shoar-prev",
+        replyToBody: "shoar said something",
+        replyToSender: "shoar",
+        replyToSenderJid: "919152233366@s.whatsapp.net",
+        replyToSenderE164: "+919152233366",
+      }),
+    });
+    expect(shoarReply.result.shouldProcess).toBe(true);
+  });
+
+  it("suppresses WhatsApp mentions for a different participant under always-on activation", async () => {
+    const cfg = makeConfig({
+      agents: { list: [{ id: "main", name: "shoar" }] },
+      channels: {
+        whatsapp: {
+          allowFrom: ["*"],
+          groups: { "*": { requireMention: false } },
+        },
+      },
+    });
+
+    const { result } = await runGroupGating({
+      cfg,
+      msg: createGroupMessage({
+        body: "@abhay do this",
+        mentionedJids: ["817090966969@s.whatsapp.net"],
+        selfJid: "919152233366@s.whatsapp.net",
+        selfLid: "57711827927237@lid",
+        selfE164: "+919152233366",
+      }),
+    });
+
+    expect(result.shouldProcess).toBe(false);
+  });
+
   it("blocks group messages when whatsapp groups is set without a wildcard", async () => {
     const cfg = makeConfig({
       channels: {

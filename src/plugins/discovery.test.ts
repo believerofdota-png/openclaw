@@ -67,6 +67,7 @@ function buildDiscoveryEnv(stateDir: string): NodeJS.ProcessEnv {
   const bundledPluginsDir = path.join(stateDir, "empty-bundled-plugins");
   mkdirSafe(bundledPluginsDir);
   return {
+    VITEST: "true",
     OPENCLAW_STATE_DIR: stateDir,
     OPENCLAW_HOME: undefined,
     OPENCLAW_DISABLE_BUNDLED_PLUGINS: "1",

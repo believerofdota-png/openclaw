@@ -26,7 +26,24 @@ function readOptionalUtf8(filePath) {
 }
 
 function removePathIfExists(targetPath) {
-  fs.rmSync(targetPath, { recursive: true, force: true });
+  const attempts = [0, ...TEMP_REMOVE_RETRY_DELAYS_MS];
+  for (let index = 0; index < attempts.length; index += 1) {
+    if (index > 0) {
+      sleepSync(attempts[index]);
+    }
+    try {
+      fs.rmSync(targetPath, { recursive: true, force: true });
+      return;
+    } catch (error) {
+      if (!fs.existsSync(targetPath)) {
+        return;
+      }
+      if (index < attempts.length - 1 && isTransientTempRemoveError(error)) {
+        continue;
+      }
+      throw error;
+    }
+  }
 }
 
 function isTransientTempRemoveError(error) {

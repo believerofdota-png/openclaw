@@ -15287,7 +15287,7 @@ export const GENERATED_BUNDLED_CHANNEL_CONFIG_METADATA = [
       },
       "execApprovals.approvers": {
         label: "Telegram Exec Approval Approvers",
-        help: "Telegram user IDs allowed to approve exec requests for this bot account. Use numeric Telegram user IDs. If you leave this unset, OpenClaw falls back to numeric owner IDs inferred from channels.telegram.allowFrom and direct-message defaultTo when possible.",
+        help: "Telegram user IDs allowed to approve exec requests for this bot account. Use numeric Telegram user IDs. If you leave this unset, OpenClaw falls back to numeric owner IDs inferred from commands.ownerAllowFrom, channels.telegram.allowFrom, and direct-message defaultTo when possible.",
       },
       "execApprovals.agentFilter": {
         label: "Telegram Exec Approval Agent Filter",
@@ -15838,6 +15838,9 @@ export const GENERATED_BUNDLED_CHANNEL_CONFIG_METADATA = [
           additionalProperties: {
             type: "object",
             properties: {
+              name: {
+                type: "string",
+              },
               requireMention: {
                 type: "boolean",
               },
@@ -15895,6 +15898,19 @@ export const GENERATED_BUNDLED_CHANNEL_CONFIG_METADATA = [
                   additionalProperties: false,
                 },
               },
+              forceActivation: {
+                type: "string",
+                enum: ["always", "mention", "mentions", "never"],
+              },
+              debounceScope: {
+                type: "string",
+                enum: ["sender", "conversation"],
+              },
+              debounceMs: {
+                type: "integer",
+                minimum: 0,
+                maximum: 9007199254740991,
+              },
               systemPrompt: {
                 type: "string",
               },
@@ -15934,6 +15950,43 @@ export const GENERATED_BUNDLED_CHANNEL_CONFIG_METADATA = [
             },
           },
           required: ["direct", "group"],
+          additionalProperties: false,
+        },
+        allowedReactions: {
+          type: "array",
+          items: {
+            type: "string",
+          },
+        },
+        workIntakeReaction: {
+          type: "object",
+          properties: {
+            emoji: {
+              type: "string",
+            },
+            direct: {
+              default: true,
+              type: "boolean",
+            },
+            group: {
+              default: "mentions",
+              type: "string",
+              enum: ["always", "mentions", "never"],
+            },
+            cooldownMs: {
+              default: 120000,
+              type: "integer",
+              minimum: 0,
+              maximum: 9007199254740991,
+            },
+            keywords: {
+              type: "array",
+              items: {
+                type: "string",
+              },
+            },
+          },
+          required: ["direct", "group", "cooldownMs"],
           additionalProperties: false,
         },
         reactionLevel: {
@@ -16127,6 +16180,9 @@ export const GENERATED_BUNDLED_CHANNEL_CONFIG_METADATA = [
                 additionalProperties: {
                   type: "object",
                   properties: {
+                    name: {
+                      type: "string",
+                    },
                     requireMention: {
                       type: "boolean",
                     },
@@ -16184,6 +16240,19 @@ export const GENERATED_BUNDLED_CHANNEL_CONFIG_METADATA = [
                         additionalProperties: false,
                       },
                     },
+                    forceActivation: {
+                      type: "string",
+                      enum: ["always", "mention", "mentions", "never"],
+                    },
+                    debounceScope: {
+                      type: "string",
+                      enum: ["sender", "conversation"],
+                    },
+                    debounceMs: {
+                      type: "integer",
+                      minimum: 0,
+                      maximum: 9007199254740991,
+                    },
                     systemPrompt: {
                       type: "string",
                     },
@@ -16223,6 +16292,43 @@ export const GENERATED_BUNDLED_CHANNEL_CONFIG_METADATA = [
                   },
                 },
                 required: ["direct", "group"],
+                additionalProperties: false,
+              },
+              allowedReactions: {
+                type: "array",
+                items: {
+                  type: "string",
+                },
+              },
+              workIntakeReaction: {
+                type: "object",
+                properties: {
+                  emoji: {
+                    type: "string",
+                  },
+                  direct: {
+                    default: true,
+                    type: "boolean",
+                  },
+                  group: {
+                    default: "mentions",
+                    type: "string",
+                    enum: ["always", "mentions", "never"],
+                  },
+                  cooldownMs: {
+                    default: 120000,
+                    type: "integer",
+                    minimum: 0,
+                    maximum: 9007199254740991,
+                  },
+                  keywords: {
+                    type: "array",
+                    items: {
+                      type: "string",
+                    },
+                  },
+                },
+                required: ["direct", "group", "cooldownMs"],
                 additionalProperties: false,
               },
               reactionLevel: {

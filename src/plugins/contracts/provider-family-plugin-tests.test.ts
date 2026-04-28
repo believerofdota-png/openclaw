@@ -1,4 +1,4 @@
-import { readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
@@ -70,10 +70,13 @@ function listFiles(dir: string): string[] {
 function listBundledPluginRoots() {
   return loadPluginManifestRegistry({})
     .plugins.filter((plugin) => plugin.origin === "bundled")
-    .map((plugin) => ({
-      pluginId: plugin.id,
-      rootDir: plugin.workspaceDir ?? plugin.rootDir,
-    }))
+    .map((plugin) => {
+      const sourceRoot = resolve(REPO_ROOT, "extensions", plugin.id);
+      return {
+        pluginId: plugin.id,
+        rootDir: existsSync(sourceRoot) ? sourceRoot : (plugin.workspaceDir ?? plugin.rootDir),
+      };
+    })
     .toSorted((left, right) => left.pluginId.localeCompare(right.pluginId));
 }
 

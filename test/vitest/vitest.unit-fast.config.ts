@@ -17,7 +17,7 @@ export function createUnitFastVitestConfig(
     test: {
       ...sharedTest,
       name: "unit-fast",
-      isolate: false,
+      isolate: true,
       runner: undefined,
       setupFiles: [],
       include: includeFromEnv ?? cliInclude ?? unitFastTestFiles,

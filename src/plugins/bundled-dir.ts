@@ -46,6 +46,12 @@ function hasUsableBundledPluginTree(pluginsDir: string): boolean {
   if (!fs.existsSync(pluginsDir)) {
     return false;
   }
+  if (
+    fs.existsSync(path.join(pluginsDir, "package.json")) ||
+    fs.existsSync(path.join(pluginsDir, "openclaw.plugin.json"))
+  ) {
+    return true;
+  }
   try {
     return fs.readdirSync(pluginsDir, { withFileTypes: true }).some((entry) => {
       if (!entry.isDirectory()) {
@@ -86,7 +92,38 @@ function trustedBundledPluginRootsForPackageRoot(packageRoot: string): string[] 
   return roots;
 }
 
-function resolveTrustedExistingOverride(resolvedOverride: string): string | null {
+function isEnabled(value: string | undefined): boolean {
+  const raw = normalizeOptionalLowercaseString(value);
+  return raw === "1" || raw === "true";
+}
+
+function resolveTrustedTestOverrideRoots(
+  env: NodeJS.ProcessEnv,
+): Array<{ root: string; requireUsableTree: boolean }> {
+  if (env.VITEST !== "true") {
+    return [];
+  }
+  const roots: Array<{ root: string; requireUsableTree: boolean }> = [];
+  const testHome = env.OPENCLAW_TEST_HOME?.trim();
+  if (testHome) {
+    const trustedTestHome = safeRealpathSync(resolveUserPath(testHome, env));
+    if (trustedTestHome) {
+      roots.push({ root: trustedTestHome, requireUsableTree: true });
+    }
+  }
+  if (isEnabled(env.OPENCLAW_TEST_ALLOW_TEMP_BUNDLED_PLUGIN_OVERRIDES)) {
+    const trustedTempRoot = safeRealpathSync(os.tmpdir());
+    if (trustedTempRoot) {
+      roots.push({ root: trustedTempRoot, requireUsableTree: false });
+    }
+  }
+  return roots;
+}
+
+function resolveTrustedExistingOverride(
+  resolvedOverride: string,
+  env: NodeJS.ProcessEnv = process.env,
+): string | null {
   const realOverride = safeRealpathSync(resolvedOverride);
   if (!realOverride) {
     return null;
@@ -98,6 +135,12 @@ function resolveTrustedExistingOverride(resolvedOverride: string): string | null
     .flatMap((packageRoot) => trustedBundledPluginRootsForPackageRoot(packageRoot))
     .map((trustedRoot) => safeRealpathSync(trustedRoot))
     .filter((entry): entry is string => Boolean(entry));
+  const trustedTestRoots = resolveTrustedTestOverrideRoots(env);
+  const matchedTestRoot = trustedTestRoots.find(({ root }) => pathContains(root, realOverride));
+  if (matchedTestRoot && !matchedTestRoot.requireUsableTree) {
+    return realOverride;
+  }
+  trustedRoots.push(...trustedTestRoots.map(({ root }) => root));
   if (!trustedRoots.some((trustedRoot) => pathContains(trustedRoot, realOverride))) {
     return null;
   }
@@ -105,6 +148,21 @@ function resolveTrustedExistingOverride(resolvedOverride: string): string | null
     return null;
   }
   return realOverride;
+}
+
+function isTestDisableBundledPluginsOverride(override: string, env: NodeJS.ProcessEnv): boolean {
+  if (env.VITEST !== "true") {
+    return false;
+  }
+  if (!isEnabled(env.OPENCLAW_TEST_ALLOW_TEMP_BUNDLED_PLUGIN_OVERRIDES)) {
+    return false;
+  }
+  const normalized = override.replaceAll("\\", "/");
+  return (
+    normalized === "/nonexistent/bundled/plugins" ||
+    normalized.endsWith("/openclaw-test-no-bundled-extensions") ||
+    normalized.endsWith("/empty-bundled-plugins")
+  );
 }
 
 function overrideResolvesUnderPackageBundledRoot(params: {
@@ -201,11 +259,13 @@ export function resolveBundledPluginsDir(env: NodeJS.ProcessEnv = process.env): 
       if (shouldTrustTestBundledPluginsDirOverride(env)) {
         return path.resolve(resolvedOverride);
       }
-      const trustedOverride = resolveTrustedExistingOverride(resolvedOverride);
+      const trustedOverride = resolveTrustedExistingOverride(resolvedOverride, env);
       if (trustedOverride) {
         return trustedOverride;
       }
       rejectedExistingOverride = resolvedOverride;
+    } else if (isTestDisableBundledPluginsOverride(override, env)) {
+      return resolveDisabledBundledPluginsDir();
     }
   }
 
