@@ -1,13 +1,13 @@
-import { chromium } from "playwright-core";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import * as chromeModule from "./chrome.js";
+import { playwrightCore } from "./playwright-core.runtime.js";
 import {
   closePlaywrightBrowserConnection,
   getPageForTargetId,
   listPagesViaPlaywright,
 } from "./pw-session.js";
 
-const connectOverCdpSpy = vi.spyOn(chromium, "connectOverCDP");
+const connectOverCdpSpy = vi.spyOn(playwrightCore.chromium, "connectOverCDP");
 const getChromeWebSocketUrlSpy = vi.spyOn(chromeModule, "getChromeWebSocketUrl");
 
 type MockPageSpec = {

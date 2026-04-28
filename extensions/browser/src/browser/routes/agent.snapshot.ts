@@ -256,9 +256,13 @@ async function saveBrowserMediaResponse(params: {
       ),
       "utf8",
     );
-    await registerCreatedPdfInShoarchive({
-      sourcePath: path.resolve(saved.path),
-    });
+    try {
+      await registerCreatedPdfInShoarchive({
+        sourcePath: path.resolve(saved.path),
+      });
+    } catch {
+      // Browser PDF creation should still succeed if archival indexing is unavailable.
+    }
   }
   params.res.json({
     ok: true,

@@ -6,12 +6,13 @@ import { listAgentEntries, resolveDefaultAgentId } from "../../agents/agent-scop
 import { loadSubagentRegistryFromDisk } from "../../agents/subagent-registry.store.js";
 import type { SubagentRunRecord } from "../../agents/subagent-registry.types.js";
 import { isRestartEnabled } from "../../config/commands.js";
-import { loadConfig, readConfigFileSnapshot } from "../../config/config.js";
+import { readConfigFileSnapshot } from "../../config/config.js";
 import { resolveStateDir } from "../../config/paths.js";
 import { loadSessionStore, updateSessionStore } from "../../config/sessions.js";
 import { snapshotSessionOrigin } from "../../config/sessions/metadata.js";
 import { resolveStorePath } from "../../config/sessions/paths.js";
 import type { SessionEntry } from "../../config/sessions/types.js";
+import type { OpenClawConfig } from "../../config/types.openclaw.js";
 import { archiveSessionTranscripts } from "../../gateway/session-utils.fs.js";
 import { logVerbose } from "../../globals.js";
 import { writeRestartSentinel } from "../../infra/restart-sentinel.js";
@@ -50,14 +51,14 @@ export const handlePowernapCommand: CommandHandler = async (params, allowTextCom
   setPowernapDraining(true);
 
   // --- Phase 3: Bulk session reset across all agents ---
-  const cfg = loadConfig();
+  const cfg = params.cfg;
   const { resetCount, resetSessions } = await resetAllSessions(cfg);
 
   // --- Phase 4: Fire before_reset hooks (memory extraction) before archiving ---
   await fireBeforeResetHooks(resetSessions, params.workspaceDir);
 
   // --- Phase 5: Archive old transcripts (best-effort, after hooks read them) ---
-  archiveResetTranscripts(resetSessions);
+  archiveResetTranscripts(cfg, resetSessions);
 
   // --- Phase 6: Pre-flight config validation before restart ---
   const configIssues = await validateConfigBeforeRestart();
@@ -175,7 +176,7 @@ type ResetAllResult = {
   resetSessions: ResetSessionInfo[];
 };
 
-async function resetAllSessions(cfg: ReturnType<typeof loadConfig>): Promise<ResetAllResult> {
+async function resetAllSessions(cfg: OpenClawConfig): Promise<ResetAllResult> {
   const agentIds = new Set<string>();
   agentIds.add(normalizeAgentId(resolveDefaultAgentId(cfg)));
   for (const agent of listAgentEntries(cfg)) {
@@ -311,7 +312,7 @@ async function fireBeforeResetHooks(
 /**
  * Archive old transcripts after hooks have had a chance to read them.
  */
-function archiveResetTranscripts(sessions: ResetSessionInfo[]): void {
+function archiveResetTranscripts(cfg: OpenClawConfig, sessions: ResetSessionInfo[]): void {
   // Group by agentId to resolve store paths once per agent
   const byAgent = new Map<string, ResetSessionInfo[]>();
   for (const info of sessions) {
@@ -320,7 +321,6 @@ function archiveResetTranscripts(sessions: ResetSessionInfo[]): void {
     byAgent.set(info.agentId, list);
   }
 
-  const cfg = loadConfig();
   for (const [agentId, infos] of byAgent) {
     const storePath = resolveStorePath(cfg.session?.store, { agentId });
     for (const info of infos) {

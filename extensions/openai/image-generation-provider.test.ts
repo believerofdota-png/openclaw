@@ -839,7 +839,7 @@ describe("openai image generation provider", () => {
     });
   });
 
-  it("routes transparent default-model Codex OAuth requests to the alpha-capable image model", async () => {
+  it("keeps transparent Codex OAuth requests on the requested image model", async () => {
     mockCodexAuthOnly();
     mockCodexImageStream({ imageData: "codex-transparent-image" });
 
@@ -865,7 +865,7 @@ describe("openai image generation provider", () => {
           tools: [
             expect.objectContaining({
               type: "image_generation",
-              model: "gpt-image-1.5",
+              model: "gpt-image-2",
               output_format: "png",
               background: "transparent",
             }),
@@ -873,7 +873,7 @@ describe("openai image generation provider", () => {
         }),
       }),
     );
-    expect(result.model).toBe("gpt-image-1.5");
+    expect(result.model).toBe("gpt-image-2");
   });
 
   it("uses configured Codex OAuth directly instead of probing an available OpenAI API key", async () => {

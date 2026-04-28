@@ -11,6 +11,7 @@ vi.mock("../../channels/plugins/outbound/load.js", () => ({
 }));
 
 vi.mock("../../config/config.js", () => ({
+  getRuntimeConfig: mocks.loadConfig,
   loadConfig: mocks.loadConfig,
 }));
 

@@ -6,6 +6,8 @@ describe("WhatsApp prompt config Zod validation", () => {
     const config = {
       groups: {
         "123@g.us": {
+          debounceMs: 4500,
+          debounceScope: "conversation",
           systemPrompt: "This is a work group",
         },
       },
@@ -14,6 +16,8 @@ describe("WhatsApp prompt config Zod validation", () => {
     const result = WhatsAppConfigSchema.safeParse(config);
     expect(result.success).toBe(true);
     if (result.success) {
+      expect(result.data.groups?.["123@g.us"]?.debounceMs).toBe(4500);
+      expect(result.data.groups?.["123@g.us"]?.debounceScope).toBe("conversation");
       expect(result.data.groups?.["123@g.us"]?.systemPrompt).toBe("This is a work group");
     }
   });
@@ -95,5 +99,17 @@ describe("WhatsApp prompt config Zod validation", () => {
       );
       expect(result.data.direct?.["+15557654321"]?.systemPrompt).toBe("Keep responses concise");
     }
+  });
+
+  it("rejects invalid group debounce scope", () => {
+    const result = WhatsAppConfigSchema.safeParse({
+      groups: {
+        "123@g.us": {
+          debounceScope: "room",
+        },
+      },
+    });
+
+    expect(result.success).toBe(false);
   });
 });

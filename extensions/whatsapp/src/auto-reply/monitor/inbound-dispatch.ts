@@ -1,5 +1,7 @@
 import type { WebInboundMsg } from "../types.js";
+import type { GroupAddresseeDecision } from "./group-addressee.js";
 import { formatGroupMembers } from "./group-members.js";
+import type { GroupMessageSignalDecision } from "./group-message-signal.js";
 import type { GroupHistoryEntry } from "./inbound-context.js";
 import {
   createChannelReplyPipeline,
@@ -73,6 +75,42 @@ function resolveWhatsAppDeliverablePayload(
   return payload;
 }
 
+function countNonEmptyLines(value: string): number {
+  return value.split(/\r?\n/u).filter((line) => line.trim().length > 0).length;
+}
+
+function countWords(value: string): number {
+  return value.match(/[\p{L}\p{N}']+/gu)?.length ?? 0;
+}
+
+function exceedsGroupSignalTextCap(params: {
+  payload: ReplyPayload;
+  signal?: GroupMessageSignalDecision;
+  hasMedia: boolean;
+}): boolean {
+  const maxReplyLines = params.signal?.maxReplyLines;
+  if (
+    params.hasMedia ||
+    !maxReplyLines ||
+    (params.signal?.state !== "low_signal_burst" && params.signal?.state !== "casual_vibe") ||
+    typeof params.payload.text !== "string"
+  ) {
+    return false;
+  }
+
+  const text = params.payload.text.trim();
+  if (!text) {
+    return false;
+  }
+
+  const lineCount = countNonEmptyLines(text);
+  const wordCount = countWords(text);
+  const charCount = text.length;
+  return (
+    lineCount > maxReplyLines || wordCount > maxReplyLines * 11 || charCount > maxReplyLines * 70
+  );
+}
+
 export function resolveWhatsAppResponsePrefix(params: {
   cfg: ReturnType<LoadConfigFn>;
   agentId: string;
@@ -96,6 +134,7 @@ export function buildWhatsAppInboundContext(params: {
   conversationId: string;
   groupHistory?: GroupHistoryEntry[];
   groupMemberRoster?: Map<string, string>;
+  groupMessageSignal?: GroupMessageSignalDecision;
   groupSystemPrompt?: string;
   msg: WebInboundMsg;
   rawBody?: string;
@@ -154,6 +193,11 @@ export function buildWhatsAppInboundContext(params: {
     CommandAuthorized: params.commandAuthorized,
     ReplyThreading: params.replyThreading,
     WasMentioned: params.msg.wasMentioned,
+    GroupAddresseeState: params.msg.groupAddressee?.state,
+    GroupAddresseeReason: params.msg.groupAddressee?.reason,
+    GroupMessageSignalState: params.groupMessageSignal?.state,
+    GroupMessageSignalReason: params.groupMessageSignal?.reason,
+    GroupMessageSignalMaxReplyLines: params.groupMessageSignal?.maxReplyLines,
     GroupSystemPrompt: params.groupSystemPrompt,
     UntrustedStructuredContext: params.msg.untrustedStructuredContext,
     MentionedJids: params.mentionedJids,
@@ -279,6 +323,8 @@ export async function dispatchWhatsAppBufferedReply(params: {
   replyResolver: typeof getReplyFromConfig;
   route: ReturnType<typeof resolveAgentRoute>;
   shouldClearGroupHistory: boolean;
+  groupAddresseeDecision?: GroupAddresseeDecision;
+  groupMessageSignalDecision?: GroupMessageSignalDecision;
 }) {
   const textLimit = params.maxMediaTextChunkLimit ?? resolveTextChunkLimit(params.cfg, "whatsapp");
   const chunkMode = resolveChunkMode(params.cfg, "whatsapp", params.route.accountId);
@@ -291,6 +337,12 @@ export async function dispatchWhatsAppBufferedReply(params: {
   const disableBlockStreaming = resolveWhatsAppDisableBlockStreaming(params.cfg);
   let didSendReply = false;
   let didLogHeartbeatStrip = false;
+  if (params.groupAddresseeDecision?.allowReply === false) {
+    logVerbose(
+      `Skipping auto-reply: addressee routing suppressed visible reply (${params.groupAddresseeDecision.reason})`,
+    );
+    return false;
+  }
 
   const { queuedFinal, counts } = await dispatchReplyWithBufferedBlockDispatcher({
     ctx: params.context,
@@ -305,8 +357,27 @@ export async function dispatchWhatsAppBufferedReply(params: {
         }
       },
       deliver: async (payload: ReplyPayload, info: { kind: ReplyLifecycleKind }) => {
+        if (params.groupAddresseeDecision?.allowReply === false) {
+          logVerbose(
+            `Skipping outbound WhatsApp payload: addressee routing suppressed visible reply (${params.groupAddresseeDecision.reason})`,
+          );
+          return;
+        }
         const deliveryPayload = resolveWhatsAppDeliverablePayload(payload, info);
         if (!deliveryPayload) {
+          return;
+        }
+        const reply = resolveSendableOutboundReplyParts(deliveryPayload);
+        if (
+          exceedsGroupSignalTextCap({
+            payload: deliveryPayload,
+            signal: params.groupMessageSignalDecision,
+            hasMedia: reply.hasMedia,
+          })
+        ) {
+          logVerbose(
+            `Skipping outbound WhatsApp payload: group message signal capped text reply (${params.groupMessageSignalDecision?.state}:${params.groupMessageSignalDecision?.reason})`,
+          );
           return;
         }
         await params.deliverReply({
@@ -330,7 +401,6 @@ export async function dispatchWhatsAppBufferedReply(params: {
         });
         const fromDisplay =
           params.msg.chatType === "group" ? params.conversationId : (params.msg.from ?? "unknown");
-        const reply = resolveSendableOutboundReplyParts(deliveryPayload);
         if (shouldLogVerbose()) {
           const preview = deliveryPayload.text != null ? reply.text : "<media>";
           logVerbose(`Reply body: ${preview}${reply.hasMedia ? " (media)" : ""} -> ${fromDisplay}`);

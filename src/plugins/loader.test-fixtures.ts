@@ -30,7 +30,9 @@ export function mkdirSafe(dir: string) {
   chmodSafeDir(dir);
 }
 
-const fixtureRoot = mkdtempSafe(path.join(os.tmpdir(), "openclaw-plugin-"));
+const fixtureRootParent = process.env.OPENCLAW_TEST_HOME?.trim() || os.tmpdir();
+fs.mkdirSync(fixtureRootParent, { recursive: true });
+const fixtureRoot = mkdtempSafe(path.join(fixtureRootParent, "openclaw-plugin-"));
 let tempDirIndex = 0;
 const prevBundledDir = process.env.OPENCLAW_BUNDLED_PLUGINS_DIR;
 const prevDisableBundledPlugins = process.env.OPENCLAW_DISABLE_BUNDLED_PLUGINS;
@@ -106,8 +108,8 @@ export function writePlugin(params: {
 }
 
 export function useNoBundledPlugins() {
-  process.env.OPENCLAW_DISABLE_BUNDLED_PLUGINS = "1";
   delete process.env.OPENCLAW_BUNDLED_PLUGINS_DIR;
+  process.env.OPENCLAW_DISABLE_BUNDLED_PLUGINS = "1";
 }
 
 export function loadBundleFixture(params: {

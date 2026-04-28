@@ -18,6 +18,10 @@ import { resolveGroupActivationFor } from "./group-activation.js";
 
 const workIntakeReactionLastSentAt = new Map<string, number>();
 
+function isBareSessionResetCommand(body: string): boolean {
+  return /^\/(?:new|reset)$/i.test(body.trim());
+}
+
 function shouldSendWorkIntakeReaction(params: {
   msg: WebInboundMsg;
   activation: "always" | "mention" | "never" | null;
@@ -77,6 +81,9 @@ export async function maybeSendAckReaction(params: {
   warn: (obj: unknown, msg: string) => void;
 }): Promise<AckReactionHandle | null> {
   if (!params.msg.id) {
+    return null;
+  }
+  if (isBareSessionResetCommand(params.msg.body)) {
     return null;
   }
   const messageId = params.msg.id;

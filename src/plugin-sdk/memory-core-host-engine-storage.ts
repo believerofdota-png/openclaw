@@ -48,14 +48,40 @@ export type MemoryEmbeddingProbeResult = {
   cacheExpiresAtMs?: number;
 };
 
+export type MemoryMultimodalModality = "image" | "audio";
+
+export type MemoryFileEntry = {
+  path: string;
+  absPath: string;
+  mtimeMs: number;
+  size: number;
+  hash: string;
+  dataHash?: string;
+  kind?: "markdown" | "multimodal";
+  contentText?: string;
+  modality?: MemoryMultimodalModality;
+  mimeType?: string;
+};
+
+export type MemoryChunk = {
+  startLine: number;
+  endLine: number;
+  text: string;
+  hash: string;
+  embeddingInput?: import("./memory-core-host-engine-embeddings.js").EmbeddingInput;
+};
+
+export type MemorySyncProgressUpdate = {
+  completed: number;
+  total: number;
+  label?: string;
+};
+
 export type {
-  MemoryChunk,
-  MemoryFileEntry,
   MemoryProviderStatus,
   MemoryReadResult,
   MemorySearchManager,
   MemorySearchRuntimeDebug,
-  MemorySyncProgressUpdate,
   ResolvedMemoryBackendConfig,
   ResolvedQmdConfig,
   ResolvedQmdMcporterConfig,

@@ -12,7 +12,6 @@
 
 import { randomUUID } from "node:crypto";
 import fs from "node:fs/promises";
-import { loadConfig } from "../../config/config.js";
 import { updateSessionStore } from "../../config/sessions.js";
 import { snapshotSessionOrigin } from "../../config/sessions/metadata.js";
 import { resolveStorePath } from "../../config/sessions/paths.js";
@@ -51,7 +50,7 @@ export const handlePowernapHereCommand: CommandHandler = async (params, allowTex
   }
 
   const agentId = params.agentId || resolveAgentIdFromSessionKey(sessionKey);
-  const cfg = loadConfig();
+  const cfg = params.cfg;
   const storePath = resolveStorePath(cfg.session?.store, { agentId });
 
   const currentEntry = params.sessionEntry;

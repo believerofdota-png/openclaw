@@ -7,6 +7,8 @@ import { cleanupTrackedTempDirs, makeTrackedTempDir } from "./test-helpers/fs-fi
 const tempDirs: string[] = [];
 const originalBundledDir = process.env.OPENCLAW_BUNDLED_PLUGINS_DIR;
 const originalDisableBundledPlugins = process.env.OPENCLAW_DISABLE_BUNDLED_PLUGINS;
+const originalAllowTempBundledPluginOverrides =
+  process.env.OPENCLAW_TEST_ALLOW_TEMP_BUNDLED_PLUGIN_OVERRIDES;
 const originalVitest = process.env.VITEST;
 const originalArgv1 = process.argv[1];
 const originalExecArgv = [...process.execArgv];
@@ -152,6 +154,12 @@ afterEach(() => {
     delete process.env.OPENCLAW_DISABLE_BUNDLED_PLUGINS;
   } else {
     process.env.OPENCLAW_DISABLE_BUNDLED_PLUGINS = originalDisableBundledPlugins;
+  }
+  if (originalAllowTempBundledPluginOverrides === undefined) {
+    delete process.env.OPENCLAW_TEST_ALLOW_TEMP_BUNDLED_PLUGIN_OVERRIDES;
+  } else {
+    process.env.OPENCLAW_TEST_ALLOW_TEMP_BUNDLED_PLUGIN_OVERRIDES =
+      originalAllowTempBundledPluginOverrides;
   }
   if (originalVitest === undefined) {
     delete process.env.VITEST;
@@ -329,6 +337,7 @@ describe("resolveBundledPluginsDir", () => {
     process.argv[1] = "/usr/bin/env";
     process.execArgv.length = 0;
     process.env.VITEST = "true";
+    delete process.env.OPENCLAW_TEST_ALLOW_TEMP_BUNDLED_PLUGIN_OVERRIDES;
     process.env.OPENCLAW_BUNDLED_PLUGINS_DIR = path.join(overrideRoot, "extensions");
     delete process.env.OPENCLAW_TEST_TRUST_BUNDLED_PLUGINS_DIR;
     delete process.env.OPENCLAW_DISABLE_BUNDLED_PLUGINS;

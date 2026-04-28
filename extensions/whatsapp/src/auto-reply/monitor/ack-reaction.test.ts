@@ -103,6 +103,22 @@ describe("maybeSendAckReaction", () => {
     expect(hoisted.sendReactionWhatsApp).not.toHaveBeenCalled();
   });
 
+  it.each(["/new", "/reset"])("suppresses automatic reactions for bare %s", async (body) => {
+    await runAckReaction({
+      cfg: createConfig("extensive", {
+        workIntakeReaction: {
+          emoji: "👨🏻‍💻",
+          direct: true,
+          group: "always",
+          cooldownMs: 0,
+        },
+      }),
+      msg: createMessage({ body }),
+    });
+
+    expect(hoisted.sendReactionWhatsApp).not.toHaveBeenCalled();
+  });
+
   it("uses the active account reactionLevel override for ack gating", async () => {
     const ackReaction = await runAckReaction({
       cfg: createConfig("off", {

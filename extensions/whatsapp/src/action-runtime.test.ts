@@ -112,12 +112,17 @@ describe("handleWhatsAppAction", () => {
       } as OpenClawConfig,
     );
 
-    expect(sendReactionWhatsApp).toHaveBeenLastCalledWith("+123", "msg1", "👨🏻‍💻", {
-      verbose: false,
-      fromMe: undefined,
-      participant: undefined,
-      accountId: DEFAULT_ACCOUNT_ID,
-    });
+    expect(sendReactionWhatsApp).toHaveBeenLastCalledWith(
+      "+123",
+      "msg1",
+      "👨🏻‍💻",
+      expect.objectContaining({
+        verbose: false,
+        fromMe: undefined,
+        participant: undefined,
+        accountId: DEFAULT_ACCOUNT_ID,
+      }),
+    );
   });
 
   it("blocks emojis outside the configured reaction allowlist", async () => {

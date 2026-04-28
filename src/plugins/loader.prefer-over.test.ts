@@ -114,7 +114,9 @@ describe("plugin loader preferOver activation", () => {
       preferOver: ["qqbot"],
     });
     const env = {
+      VITEST: "true",
       OPENCLAW_STATE_DIR: makeTempDir(),
+      OPENCLAW_TEST_ALLOW_TEMP_BUNDLED_PLUGIN_OVERRIDES: "1",
       OPENCLAW_BUNDLED_PLUGINS_DIR: bundledRoot,
     };
     const rawConfig = {
@@ -158,7 +160,9 @@ describe("plugin loader preferOver activation", () => {
       channelId: "qqbot",
     });
     const env = {
+      VITEST: "true",
       OPENCLAW_STATE_DIR: makeTempDir(),
+      OPENCLAW_TEST_ALLOW_TEMP_BUNDLED_PLUGIN_OVERRIDES: "1",
       OPENCLAW_BUNDLED_PLUGINS_DIR: bundledRoot,
     };
 

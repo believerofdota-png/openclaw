@@ -97,6 +97,7 @@ function hermeticEnv(overrides: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv {
     OPENCLAW_DISABLE_PLUGIN_DISCOVERY_CACHE: "1",
     OPENCLAW_VERSION: undefined,
     VITEST: "true",
+    OPENCLAW_TEST_ALLOW_TEMP_BUNDLED_PLUGIN_OVERRIDES: "1",
     ...overrides,
   };
 }

@@ -14,10 +14,10 @@ import {
 import { createUnitFastVitestConfig } from "./vitest/vitest.unit-fast.config.ts";
 
 describe("unit-fast vitest lane", () => {
-  it("runs cache-friendly tests without the reset-heavy runner or runtime setup", () => {
+  it("runs isolated cache-friendly tests without the reset-heavy runner or runtime setup", () => {
     const config = createUnitFastVitestConfig({});
 
-    expect(config.test?.isolate).toBe(false);
+    expect(config.test?.isolate).toBe(true);
     expect(config.test?.runner).toBeUndefined();
     expect(config.test?.setupFiles).toEqual([]);
     expect(config.test?.include).toContain(

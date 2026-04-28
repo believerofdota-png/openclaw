@@ -31,6 +31,7 @@ import { whatsappInboundLog } from "../loggers.js";
 import type { WebInboundMsg } from "../types.js";
 import { elide } from "../util.js";
 import { maybeSendAckReaction } from "./ack-reaction.js";
+import { classifyWhatsAppGroupMessageSignal } from "./group-message-signal.js";
 import {
   resolveVisibleWhatsAppGroupHistory,
   resolveVisibleWhatsAppReplyContext,
@@ -455,6 +456,30 @@ export async function processMessage(params: {
           accountConfig: account,
           peerId: dmRouteTarget ?? params.msg.from,
         });
+  const groupMessageSignal =
+    params.msg.chatType === "group"
+      ? classifyWhatsAppGroupMessageSignal({
+          body: msgForAgent.body,
+          chatType: params.msg.chatType,
+          conversationId,
+          groupHistory: visibleGroupHistory,
+          groupSubject: params.msg.groupSubject,
+          groupSystemPrompt: conversationSystemPrompt,
+        })
+      : undefined;
+  if (groupMessageSignal) {
+    params.msg.groupMessageSignal = groupMessageSignal;
+    params.replyLogger.debug(
+      {
+        conversationId,
+        state: groupMessageSignal.state,
+        reason: groupMessageSignal.reason,
+        maxReplyLines: groupMessageSignal.maxReplyLines,
+        ...groupMessageSignal.debug,
+      },
+      "group message signal debug",
+    );
+  }
 
   const ctxPayload = buildWhatsAppInboundContext({
     bodyForAgent: msgForAgent.body,
@@ -464,6 +489,7 @@ export async function processMessage(params: {
     conversationId,
     groupHistory: visibleGroupHistory,
     groupMemberRoster: params.groupMemberNames.get(params.groupHistoryKey),
+    groupMessageSignal,
     groupSystemPrompt: conversationSystemPrompt,
     msg: params.msg,
     rawBody: params.msg.body,
@@ -547,6 +573,8 @@ export async function processMessage(params: {
     replyResolver: params.replyResolver,
     route: params.route,
     shouldClearGroupHistory,
+    groupAddresseeDecision: params.msg.groupAddressee,
+    groupMessageSignalDecision: groupMessageSignal,
   });
   removeAckReactionHandleAfterReply({
     removeAfterReply: Boolean(params.cfg.messages?.removeAckAfterReply && didSendReply),

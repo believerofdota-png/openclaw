@@ -32,6 +32,22 @@ Setup (once)
 - `gog auth add you@gmail.com --services gmail,calendar,drive,contacts,docs,sheets`
 - `gog auth list`
 
+Auth health and re-auth
+
+- Check stored auth without prompting: `gog auth list --check --no-input --json`
+- Check status/config: `gog auth status --no-input --json`
+- If Google returns `invalid_grant`, the stored refresh token is dead. `gog`
+  cannot silently refresh it; run the browser consent flow again.
+- Re-authorize the same services with a fresh refresh token:
+  `gog auth add you@gmail.com --services gmail,calendar,drive,contacts,docs,sheets --force-consent`
+- If this repeats every few days, inspect the Google Cloud OAuth consent screen
+  for the client JSON. Google refresh tokens for External apps in Testing mode
+  expire after 7 days unless only basic profile scopes are requested. Move the
+  consent screen to In production, then re-authorize once.
+- For macOS Keychain prompts, keep using a stable installed binary path such as
+  `/opt/homebrew/bin/gog`. If prompts come from keyring fallback rather than
+  Google OAuth, inspect `gog auth keyring --json`.
+
 Common commands
 
 - Gmail search: `gog gmail search 'newer_than:7d' --max 10`

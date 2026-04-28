@@ -85,6 +85,20 @@ function normalizeTalkProviders(value: unknown): Record<string, TalkProviderConf
   return Object.keys(providers).length > 0 ? providers : undefined;
 }
 
+function normalizeResolvedTalkConfig(value: unknown): ResolvedTalkConfig | undefined {
+  if (!isRecord(value)) {
+    return undefined;
+  }
+  const provider = normalizeOptionalString(value.provider);
+  if (!provider) {
+    return undefined;
+  }
+  return {
+    provider,
+    config: normalizeTalkProviderConfig(value.config) ?? {},
+  };
+}
+
 function activeProviderFromTalk(talk: TalkConfig): string | undefined {
   const provider = normalizeOptionalString(talk.provider);
   const providers = talk.providers;
@@ -164,6 +178,7 @@ export function buildTalkConfigResponse(value: unknown): TalkConfigResponse | un
     return undefined;
   }
   const normalized = normalizeTalkSection(value as TalkConfig);
+  const sourceResolved = normalizeResolvedTalkConfig(value.resolved);
   const legacyCompat = buildLegacyTalkProviderCompat(value);
   if (!normalized && !legacyCompat) {
     return undefined;
@@ -183,10 +198,15 @@ export function buildTalkConfigResponse(value: unknown): TalkConfigResponse | un
     payload.providers = normalized.providers;
   }
 
+  const hasStructuredProviderConfig = Boolean(normalized?.provider || normalized?.providers);
   const resolved =
-    resolveActiveTalkProviderConfig(normalized) ??
-    (legacyCompat ? { provider: "elevenlabs", config: legacyCompat } : undefined);
-  const activeProvider = normalizeOptionalString(normalized?.provider) ?? resolved?.provider;
+    sourceResolved ??
+    (hasStructuredProviderConfig && legacyCompat
+      ? undefined
+      : (resolveActiveTalkProviderConfig(normalized) ??
+        (legacyCompat ? { provider: "elevenlabs", config: legacyCompat } : undefined)));
+  const activeProvider =
+    sourceResolved?.provider ?? normalizeOptionalString(normalized?.provider) ?? resolved?.provider;
   if (activeProvider) {
     payload.provider = activeProvider;
   }

@@ -1,6 +1,8 @@
 import type { AnyMessageContent, MiscMessageGenerationOptions } from "@whiskeysockets/baileys";
 import type { NormalizedLocation } from "openclaw/plugin-sdk/channel-inbound";
 import type { PollInput } from "openclaw/plugin-sdk/poll-runtime";
+import type { GroupAddresseeDecision } from "../auto-reply/monitor/group-addressee.js";
+import type { GroupMessageSignalDecision } from "../auto-reply/monitor/group-message-signal.js";
 import type { WhatsAppIdentity, WhatsAppReplyContext, WhatsAppSelfIdentity } from "../identity.js";
 
 export type WebListenerCloseReason = {
@@ -97,6 +99,8 @@ export type WebInboundMessage = {
     type?: string;
     payload: unknown;
   }>;
+  groupAddressee?: GroupAddresseeDecision;
+  groupMessageSignal?: GroupMessageSignalDecision;
   wasMentioned?: boolean;
   isBatched?: boolean;
 };

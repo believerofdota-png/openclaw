@@ -161,6 +161,7 @@ Current source-of-truth:
   </Accordion>
   <Accordion title="Skills, allowlists, approvals">
     - `/skill <name> [input]` runs a skill by name.
+    - `/lean` runs the full prompt-stack cleanup pass with safe autofixes and upgrade guidance.
     - `/allowlist [list|add|remove] ...` manages allowlist entries. Text-only.
     - `/approve <id> <decision>` resolves exec approval prompts.
     - `/btw <question>` asks a side question without changing future session context. See [BTW](/tools/btw).

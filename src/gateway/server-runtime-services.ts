@@ -64,7 +64,7 @@ function recoverPendingOutboundDeliveries(params: {
     const passes = isVitestRuntimeEnv()
       ? [{ delayMs: 0, label: "test" }]
       : [
-          { delayMs: 30_000, label: "initial" },
+          { delayMs: 1_250, label: "initial" },
           { delayMs: 90_000, label: "warm-up" },
           { delayMs: 240_000, label: "post-warmup" },
         ];

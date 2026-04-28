@@ -17,7 +17,7 @@ const tempDirs: string[] = [];
 const originalBundledPluginsDir = process.env.OPENCLAW_BUNDLED_PLUGINS_DIR;
 
 function makeBundledRoot(prefix: string): { root: string; pluginsDir: string } {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+  const root = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), prefix)));
   tempDirs.push(root);
   const pluginsDir = path.join(root, "dist", "extensions");
   fs.mkdirSync(pluginsDir, { recursive: true });

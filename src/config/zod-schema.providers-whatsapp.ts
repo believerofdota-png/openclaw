@@ -24,7 +24,9 @@ const WhatsAppGroupEntrySchema = z
     requireMention: z.boolean().optional(),
     tools: ToolPolicySchema,
     toolsBySender: ToolPolicyBySenderSchema,
-    forceActivation: z.enum(["always", "mentions", "never"]).optional(),
+    forceActivation: z.enum(["always", "mention", "mentions", "never"]).optional(),
+    debounceScope: z.enum(["sender", "conversation"]).optional(),
+    debounceMs: z.number().int().nonnegative().optional(),
     systemPrompt: z.string().optional(),
   })
   .strict()

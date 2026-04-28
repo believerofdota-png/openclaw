@@ -1,4 +1,3 @@
-import { chromium } from "playwright-core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { SsrFBlockedError } from "../infra/net/ssrf.js";
 import "../test-support/browser-security.mock.js";
@@ -6,6 +5,7 @@ import * as chromeModule from "./chrome.js";
 import { BrowserTabNotFoundError } from "./errors.js";
 import { InvalidBrowserNavigationUrlError } from "./navigation-guard.js";
 import * as navigationGuardModule from "./navigation-guard.js";
+import { playwrightCore } from "./playwright-core.runtime.js";
 import {
   BlockedBrowserTargetError,
   closePlaywrightBrowserConnection,
@@ -16,7 +16,7 @@ import {
   listPagesViaPlaywright,
 } from "./pw-session.js";
 
-const connectOverCdpSpy = vi.spyOn(chromium, "connectOverCDP");
+const connectOverCdpSpy = vi.spyOn(playwrightCore.chromium, "connectOverCDP");
 const getChromeWebSocketUrlSpy = vi.spyOn(chromeModule, "getChromeWebSocketUrl");
 
 const PROXY_ENV_KEYS = [

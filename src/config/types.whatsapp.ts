@@ -22,10 +22,22 @@ export type WhatsAppActionConfig = {
 
 export type WhatsAppReactionLevel = ReactionLevel;
 
+export type WhatsAppGroupDebounceScope = "sender" | "conversation";
+
 export type WhatsAppGroupConfig = {
   /** Friendly display name for target resolution (e.g. "Bot Bros"). */
   name?: string;
   requireMention?: boolean;
+  /** Force the runtime group activation mode, overriding session toggles. */
+  forceActivation?: "always" | "mention" | "mentions" | "never";
+  /**
+   * Inbound batching scope for this group.
+   * - "sender": batch only rapid messages from the same sender (default)
+   * - "conversation": batch rapid messages across the whole group conversation
+   */
+  debounceScope?: WhatsAppGroupDebounceScope;
+  /** Optional inbound debounce window override for this group in milliseconds. */
+  debounceMs?: number;
   tools?: GroupToolPolicyConfig;
   toolsBySender?: GroupToolPolicyBySenderConfig;
   /** Optional system prompt for this group. */
