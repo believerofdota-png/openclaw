@@ -29,28 +29,31 @@ function readStreamingMode(entry: Record<string, unknown> | undefined): string |
   return typeof streaming.mode === "string" ? streaming.mode : undefined;
 }
 
+function mergeTelegramAccountEntry(params: {
+  telegram: Record<string, unknown>;
+  account: Record<string, unknown>;
+}): Record<string, unknown> {
+  const { accounts: _accounts, defaultAccount: _defaultAccount, ...base } = params.telegram;
+  return { ...base, ...params.account };
+}
+
 function evaluateEntry(params: {
   entry: Record<string, unknown>;
-  effectiveReplyToMode: ReplyToMode;
-  toolProgressDefault: boolean;
-  effectiveStreamingModeOff: boolean;
   path: string;
 }): TelegramReplyToStreamingHit | undefined {
-  if (params.effectiveReplyToMode === "off") {
+  const replyToMode = readReplyToMode(params.entry) ?? "off";
+  if (replyToMode === "off") {
     return undefined;
   }
   // Effective streaming.mode === "off" disables the preview path entirely; no conflict to surface.
-  if (params.effectiveStreamingModeOff) {
+  if (readStreamingMode(params.entry) === "off") {
     return undefined;
   }
-  const toolProgress = resolveChannelStreamingPreviewToolProgress(
-    params.entry as never,
-    params.toolProgressDefault,
-  );
+  const toolProgress = resolveChannelStreamingPreviewToolProgress(params.entry as never);
   if (!toolProgress) {
     return undefined;
   }
-  return { path: params.path, replyToMode: params.effectiveReplyToMode };
+  return { path: params.path, replyToMode };
 }
 
 export function scanTelegramReplyToStreamingConflict(
@@ -66,21 +69,6 @@ export function scanTelegramReplyToStreamingConflict(
   }
 
   const hits: TelegramReplyToStreamingHit[] = [];
-  const topLevelReplyToMode = readReplyToMode(telegram) ?? "off";
-  const topLevelToolProgress = resolveChannelStreamingPreviewToolProgress(telegram as never);
-  const topLevelStreamingMode = readStreamingMode(telegram);
-  const topLevelStreamingModeOff = topLevelStreamingMode === "off";
-
-  const topLevelHit = evaluateEntry({
-    entry: telegram,
-    effectiveReplyToMode: topLevelReplyToMode,
-    toolProgressDefault: true,
-    effectiveStreamingModeOff: topLevelStreamingModeOff,
-    path: "channels.telegram",
-  });
-  if (topLevelHit) {
-    hits.push(topLevelHit);
-  }
 
   const accounts = telegram.accounts;
   if (hasRecord(accounts)) {
@@ -88,20 +76,23 @@ export function scanTelegramReplyToStreamingConflict(
       if (!hasRecord(account)) {
         continue;
       }
-      const accountReplyToMode = readReplyToMode(account) ?? topLevelReplyToMode;
-      // Per-account streaming.mode wins when explicitly set; otherwise inherit top-level.
-      const accountStreamingMode = readStreamingMode(account) ?? topLevelStreamingMode;
       const accountHit = evaluateEntry({
-        entry: account,
-        effectiveReplyToMode: accountReplyToMode,
-        toolProgressDefault: topLevelToolProgress,
-        effectiveStreamingModeOff: accountStreamingMode === "off",
+        entry: mergeTelegramAccountEntry({ telegram, account }),
         path: `channels.telegram.accounts.${accountId}`,
       });
       if (accountHit) {
         hits.push(accountHit);
       }
     }
+    return hits;
+  }
+
+  const topLevelHit = evaluateEntry({
+    entry: telegram,
+    path: "channels.telegram",
+  });
+  if (topLevelHit) {
+    hits.push(topLevelHit);
   }
 
   return hits;

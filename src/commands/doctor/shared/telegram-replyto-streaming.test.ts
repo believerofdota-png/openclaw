@@ -82,7 +82,7 @@ describe("scanTelegramReplyToStreamingConflict", () => {
     expect(hits).toEqual([{ path: "channels.telegram.accounts.primary", replyToMode: "first" }]);
   });
 
-  it("inherits top-level replyToMode for per-account configs that omit it", () => {
+  it("evaluates merged per-account configs when accounts are configured", () => {
     const hits = scanTelegramReplyToStreamingConflict(
       telegramCfg({
         replyToMode: "first",
@@ -95,10 +95,7 @@ describe("scanTelegramReplyToStreamingConflict", () => {
       }) as OpenClawConfig,
     );
 
-    expect(hits).toEqual([
-      { path: "channels.telegram", replyToMode: "first" },
-      { path: "channels.telegram.accounts.primary", replyToMode: "first" },
-    ]);
+    expect(hits).toEqual([{ path: "channels.telegram.accounts.primary", replyToMode: "first" }]);
   });
 
   it("inherits top-level streaming.mode 'off' for per-account configs that omit it", () => {
@@ -118,9 +115,6 @@ describe("scanTelegramReplyToStreamingConflict", () => {
   });
 
   it("flags per-account replyToMode when the account explicitly re-enables streaming over an off top-level", () => {
-    // Counterpart to the inheritance test: an account that explicitly sets streaming.mode
-    // back to a preview-active value (e.g. 'partial') overrides the top-level off state
-    // and should re-trigger the warning.
     const hits = scanTelegramReplyToStreamingConflict(
       telegramCfg({
         replyToMode: "off",
@@ -131,6 +125,33 @@ describe("scanTelegramReplyToStreamingConflict", () => {
       }) as OpenClawConfig,
     );
     expect(hits).toEqual([{ path: "channels.telegram.accounts.bot", replyToMode: "first" }]);
+  });
+
+  it("uses Telegram's shallow account merge for streaming preview config", () => {
+    const hits = scanTelegramReplyToStreamingConflict(
+      telegramCfg({
+        replyToMode: "first",
+        streaming: { mode: "partial", preview: { toolProgress: false } },
+        accounts: {
+          bot: { streaming: { mode: "partial" } },
+        },
+      }) as OpenClawConfig,
+    );
+
+    expect(hits).toEqual([{ path: "channels.telegram.accounts.bot", replyToMode: "first" }]);
+  });
+
+  it("does not warn for top-level settings that all configured accounts override", () => {
+    const hits = scanTelegramReplyToStreamingConflict(
+      telegramCfg({
+        replyToMode: "first",
+        accounts: {
+          bot: { replyToMode: "off" },
+        },
+      }) as OpenClawConfig,
+    );
+
+    expect(hits).toEqual([]);
   });
 });
 
