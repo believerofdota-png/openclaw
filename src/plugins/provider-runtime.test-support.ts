@@ -24,6 +24,11 @@ export const expectedAugmentedOpenaiCodexCatalogEntriesWithGpt55 = [
   ...expectedAugmentedOpenaiCodexCatalogEntries.slice(4),
 ];
 
+export const expectedOpenaiPluginCodexCatalogEntriesWithGpt55 =
+  expectedAugmentedOpenaiCodexCatalogEntriesWithGpt55.filter(
+    (entry) => !(entry.provider === "openai-codex" && entry.id === "gpt-5.4-mini"),
+  );
+
 export function expectCodexMissingAuthHint(
   buildProviderMissingAuthMessageWithPlugin: (params: {
     provider: string;
