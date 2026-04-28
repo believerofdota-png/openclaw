@@ -556,6 +556,7 @@ export async function runExecProcess(opts: {
   notifyOnExit: boolean;
   notifyOnExitEmptySuccess?: boolean;
   scopeKey?: string;
+  agentId?: string;
   sessionKey?: string;
   notifyDeliveryContext?: DeliveryContext;
   timeoutSec: number | null;
@@ -568,6 +569,7 @@ export async function runExecProcess(opts: {
   const supervisor = getProcessSupervisor();
   const shellRuntimeEnv: Record<string, string> = {
     ...opts.env,
+    OPENCLAW_AGENT_ID: opts.agentId ?? "",
     OPENCLAW_SESSION_KEY: opts.sessionKey ?? "",
     OPENCLAW_SHELL: "exec",
   };
