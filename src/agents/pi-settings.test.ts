@@ -355,7 +355,7 @@ describe("shouldDisablePiAutoCompaction", () => {
 
   it("returns false with no context engine and non-safeguard mode", () => {
     expect(shouldDisablePiAutoCompaction({ compactionMode: "default" })).toBe(false);
-    expect(shouldDisablePiAutoCompaction({ compactionMode: "off" })).toBe(false);
+    expect(shouldDisablePiAutoCompaction({})).toBe(false);
   });
 
   it("returns true when context engine owns compaction", () => {
