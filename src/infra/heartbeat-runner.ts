@@ -1375,6 +1375,7 @@ export function startHeartbeatRunner(opts: {
     switch (reasonKind) {
       case "manual":
       case "wake":
+      case "cron":
       case "hook":
         return false;
       default:
