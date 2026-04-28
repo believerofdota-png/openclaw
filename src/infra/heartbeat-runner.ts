@@ -156,6 +156,7 @@ type HeartbeatAgentState = {
   heartbeat?: HeartbeatConfig;
   intervalMs: number;
   phaseMs: number;
+  lastRunMs?: number;
   nextDueMs: number;
 };
 
@@ -1353,6 +1354,7 @@ export function startHeartbeatRunner(opts: {
     });
 
   const advanceAgentSchedule = (agent: HeartbeatAgentState, now: number, reason?: string) => {
+    agent.lastRunMs = now;
     agent.nextDueMs =
       reason === "interval"
         ? computeNextHeartbeatPhaseDueMs({
@@ -1364,6 +1366,25 @@ export function startHeartbeatRunner(opts: {
           // for cooldown purposes, so keep the existing now + interval behavior.
           now + agent.intervalMs;
   };
+
+  const shouldEnforceMinimumIntervalForWake = (reason?: string) => {
+    if (reason === "interval") {
+      return false;
+    }
+    const reasonKind = resolveHeartbeatReasonKind(reason);
+    switch (reasonKind) {
+      case "manual":
+      case "wake":
+      case "cron":
+      case "hook":
+        return false;
+      default:
+        return true;
+    }
+  };
+
+  const resolveLastRunElapsedMs = (agent: HeartbeatAgentState, now: number) =>
+    typeof agent.lastRunMs === "number" ? now - agent.lastRunMs : undefined;
 
   const scheduleNext = () => {
     if (state.stopped) {
@@ -1395,8 +1416,27 @@ export function startHeartbeatRunner(opts: {
       });
     }
     const delay = resolveSafeTimeoutDelayMs(rawDelay, { minMs: 0 });
+    if (delay === 0) {
+      // Already overdue — fire immediately (e.g. App Nap recovery, process suspension).
+      // Wrap in setTimeout(0) so state.timer is set, preserving the re-entrant guard
+      // against concurrent scheduleNext() calls (e.g. from updateConfig during a run).
+      log.info("heartbeat: overdue interval detected, firing immediately", {
+        overdueBy: now - nextDue,
+      });
+      state.timer = setTimeout(() => {
+        state.timer = null;
+        requestHeartbeatNow({ reason: "interval", coalesceMs: 0 });
+      }, 0);
+      state.timer.unref?.();
+      return;
+    }
     state.timer = setTimeout(() => {
       state.timer = null;
+      const wakeNow = Date.now();
+      const drift = wakeNow - nextDue;
+      if (drift > 5_000) {
+        log.info("heartbeat: timer fired late (possible process suspension)", { drift });
+      }
       requestHeartbeatNow({ reason: "interval", coalesceMs: 0 });
     }, delay);
     state.timer.unref?.();
@@ -1429,6 +1469,7 @@ export function startHeartbeatRunner(opts: {
         heartbeat: agent.heartbeat,
         intervalMs,
         phaseMs,
+        lastRunMs: prevState?.lastRunMs,
         nextDueMs,
       });
     }
@@ -1495,6 +1536,20 @@ export function startHeartbeatRunner(opts: {
         if (!targetAgent) {
           return { status: "skipped", reason: "disabled" };
         }
+        const targetElapsedMs = resolveLastRunElapsedMs(targetAgent, now);
+        if (
+          shouldEnforceMinimumIntervalForWake(reason) &&
+          typeof targetElapsedMs === "number" &&
+          targetElapsedMs < targetAgent.intervalMs
+        ) {
+          log.info("heartbeat: skipping targeted non-interval wake (too soon)", {
+            reason,
+            agentId: targetAgent.agentId,
+            sinceLast: targetElapsedMs,
+            interval: targetAgent.intervalMs,
+          });
+          return { status: "skipped", reason: "too-soon" };
+        }
         try {
           const res = await runOnce({
             cfg: state.cfg,
@@ -1520,6 +1575,20 @@ export function startHeartbeatRunner(opts: {
 
       for (const agent of state.agents.values()) {
         if (isInterval && now < agent.nextDueMs) {
+          continue;
+        }
+        const elapsedMs = resolveLastRunElapsedMs(agent, now);
+        if (
+          shouldEnforceMinimumIntervalForWake(reason) &&
+          typeof elapsedMs === "number" &&
+          elapsedMs < agent.intervalMs
+        ) {
+          log.info("heartbeat: skipping non-interval wake (too soon)", {
+            reason,
+            agentId: agent.agentId,
+            sinceLast: elapsedMs,
+            interval: agent.intervalMs,
+          });
           continue;
         }
 
