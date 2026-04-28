@@ -1317,6 +1317,7 @@ export async function runEmbeddedAttempt(
       applyPiAutoCompactionGuard({
         settingsManager,
         contextEngineInfo: activeContextEngine?.info,
+        compactionMode: params.config?.agents?.defaults?.compaction?.mode,
       });
 
       // Sets compaction/pruning runtime state and returns extension factories

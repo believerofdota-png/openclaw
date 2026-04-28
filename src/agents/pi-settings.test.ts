@@ -1,9 +1,11 @@
 import { describe, expect, it, vi } from "vitest";
 import { MIN_PROMPT_BUDGET_RATIO, MIN_PROMPT_BUDGET_TOKENS } from "./pi-compaction-constants.js";
 import {
+  applyPiAutoCompactionGuard,
   applyPiCompactionSettingsFromConfig,
   DEFAULT_PI_COMPACTION_RESERVE_TOKENS_FLOOR,
   resolveCompactionReserveTokensFloor,
+  shouldDisablePiAutoCompaction,
 } from "./pi-settings.js";
 
 describe("applyPiCompactionSettingsFromConfig", () => {
@@ -343,5 +345,89 @@ describe("resolveCompactionReserveTokensFloor", () => {
         agents: { defaults: { compaction: { reserveTokensFloor: 0 } } },
       }),
     ).toBe(0);
+  });
+});
+
+describe("shouldDisablePiAutoCompaction", () => {
+  it("returns false with no context engine and default mode", () => {
+    expect(shouldDisablePiAutoCompaction({})).toBe(false);
+  });
+
+  it("returns false with no context engine and non-safeguard mode", () => {
+    expect(shouldDisablePiAutoCompaction({ compactionMode: "default" })).toBe(false);
+    expect(shouldDisablePiAutoCompaction({ compactionMode: "off" })).toBe(false);
+  });
+
+  it("returns true when context engine owns compaction", () => {
+    expect(
+      shouldDisablePiAutoCompaction({
+        contextEngineInfo: { ownsCompaction: true } as any,
+      }),
+    ).toBe(true);
+  });
+
+  it("returns true when compactionMode is safeguard", () => {
+    expect(shouldDisablePiAutoCompaction({ compactionMode: "safeguard" })).toBe(true);
+  });
+
+  it("returns true when both conditions are met", () => {
+    expect(
+      shouldDisablePiAutoCompaction({
+        contextEngineInfo: { ownsCompaction: true } as any,
+        compactionMode: "safeguard",
+      }),
+    ).toBe(true);
+  });
+
+  it("returns false when context engine does not own compaction", () => {
+    expect(
+      shouldDisablePiAutoCompaction({
+        contextEngineInfo: { ownsCompaction: false } as any,
+      }),
+    ).toBe(false);
+  });
+});
+
+describe("applyPiAutoCompactionGuard", () => {
+  it("disables compaction when safeguard mode is active", () => {
+    const setCompactionEnabled = vi.fn();
+    const result = applyPiAutoCompactionGuard({
+      settingsManager: {
+        getCompactionReserveTokens: () => 20_000,
+        getCompactionKeepRecentTokens: () => 40_000,
+        applyOverrides: vi.fn(),
+        setCompactionEnabled,
+      },
+      compactionMode: "safeguard",
+    });
+    expect(result).toEqual({ supported: true, disabled: true });
+    expect(setCompactionEnabled).toHaveBeenCalledWith(false);
+  });
+
+  it("does not disable compaction for default mode", () => {
+    const setCompactionEnabled = vi.fn();
+    const result = applyPiAutoCompactionGuard({
+      settingsManager: {
+        getCompactionReserveTokens: () => 20_000,
+        getCompactionKeepRecentTokens: () => 40_000,
+        applyOverrides: vi.fn(),
+        setCompactionEnabled,
+      },
+      compactionMode: "default",
+    });
+    expect(result).toEqual({ supported: true, disabled: false });
+    expect(setCompactionEnabled).not.toHaveBeenCalled();
+  });
+
+  it("returns unsupported when setCompactionEnabled is missing", () => {
+    const result = applyPiAutoCompactionGuard({
+      settingsManager: {
+        getCompactionReserveTokens: () => 20_000,
+        getCompactionKeepRecentTokens: () => 40_000,
+        applyOverrides: vi.fn(),
+      },
+      compactionMode: "safeguard",
+    });
+    expect(result).toEqual({ supported: false, disabled: false });
   });
 });
