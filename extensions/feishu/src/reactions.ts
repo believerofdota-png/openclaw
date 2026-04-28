@@ -36,12 +36,13 @@ export async function addReactionFeishu(params: {
 }): Promise<{ reactionId: string }> {
   const { cfg, messageId, emojiType, accountId } = params;
   const client = resolveConfiguredFeishuClient({ cfg, accountId });
+  const normalizedEmojiType = normalizeFeishuEmoji(emojiType);
 
   const response = (await client.im.messageReaction.create({
     path: { message_id: messageId },
     data: {
       reaction_type: {
-        emoji_type: emojiType,
+        emoji_type: normalizedEmojiType,
       },
     },
   })) as {
@@ -93,10 +94,11 @@ export async function listReactionsFeishu(params: {
 }): Promise<FeishuReaction[]> {
   const { cfg, messageId, emojiType, accountId } = params;
   const client = resolveConfiguredFeishuClient({ cfg, accountId });
+  const normalizedEmojiType = emojiType ? normalizeFeishuEmoji(emojiType) : undefined;
 
   const response = (await client.im.messageReaction.list({
     path: { message_id: messageId },
-    params: emojiType ? { reaction_type: emojiType } : undefined,
+    params: normalizedEmojiType ? { reaction_type: normalizedEmojiType } : undefined,
   })) as {
     code?: number;
     msg?: string;
@@ -152,6 +154,8 @@ export const FeishuEmoji = {
 
 export type FeishuEmojiType = (typeof FeishuEmoji)[keyof typeof FeishuEmoji];
 
+const knownFeishuEmojiTypes = new Set<string>(Object.values(FeishuEmoji));
+
 // Map common unicode emojis to Feishu emoji type strings.
 // The Feishu reactions API requires emoji_type values like "THUMBSUP", not
 // unicode characters like "👍". When the agent sends a raw unicode emoji we
@@ -199,14 +203,12 @@ const unicodeToFeishuEmoji: Record<string, string> = {
  */
 export function normalizeFeishuEmoji(emoji: string): string {
   const trimmed = emoji.trim();
-  // Already a known Feishu emoji type (uppercase ASCII string)?
-  const knownTypes = new Set(Object.values(FeishuEmoji));
-  if (knownTypes.has(trimmed as FeishuEmojiType)) {
+  if (knownFeishuEmojiTypes.has(trimmed)) {
     return trimmed;
   }
   // Case-insensitive match (e.g. "thumbsup" → "THUMBSUP").
   const upper = trimmed.toUpperCase();
-  if (knownTypes.has(upper as FeishuEmojiType)) {
+  if (knownFeishuEmojiTypes.has(upper)) {
     return upper;
   }
   // Unicode emoji lookup.
