@@ -1343,6 +1343,12 @@ export async function runEmbeddedAttempt(
         cfg: params.config,
         contextTokenBudget: params.contextTokenBudget,
       });
+      // Re-apply guard after reload, which can reset compactionEnabled back to true.
+      applyPiAutoCompactionGuard({
+        settingsManager,
+        contextEngineInfo: activeContextEngine?.info,
+        compactionMode: params.config?.agents?.defaults?.compaction?.mode,
+      });
 
       // Get hook runner early so it's available when creating tools
       const hookRunner = getGlobalHookRunner();
