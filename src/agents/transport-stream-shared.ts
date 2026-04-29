@@ -14,6 +14,8 @@ export type TransportStrictnessOpts = {
   onRepairEvent?: (event: ToolStrictnessRepairEvent) => void;
 };
 
+export type { ToolStrictnessRepairEvent };
+
 export type TransportUsage = {
   input: number;
   output: number;

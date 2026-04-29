@@ -158,11 +158,13 @@ export type ToolHandlerParams = Pick<
   | "onBlockReplyFlush"
   | "onAgentEvent"
   | "onToolResult"
+  | "onToolStrictnessRepair"
   | "sessionKey"
   | "sessionId"
   | "agentId"
   | "toolResultFormat"
   | "config"
+  | "toolStrictnessMode"
 >;
 
 export type ToolHandlerState = Pick<

@@ -1586,10 +1586,10 @@ export async function runEmbeddedAttempt(
       );
 
       // Resolve strictness mode early so transport stream factories can capture it in closure.
-      // Priority: per-run config > env variable > default "off".
+      // Priority: per-run override > config > env variable > default "off".
       const toolStrictnessMode = resolveToolStrictnessMode({
         env: process.env,
-        mode: params.config?.toolStrictness?.mode,
+        mode: params.toolStrictnessMode ?? params.config?.toolStrictness?.mode,
       });
       const toolStrictnessReport: ToolStrictnessReport = {
         compatibilityObservations: [],
@@ -2149,6 +2149,7 @@ export async function runEmbeddedAttempt(
           shouldEmitToolResult: params.shouldEmitToolResult,
           shouldEmitToolOutput: params.shouldEmitToolOutput,
           onToolResult: params.onToolResult,
+          onToolStrictnessRepair: collectToolStrictnessRepair,
           onReasoningStream: params.onReasoningStream,
           onReasoningEnd: params.onReasoningEnd,
           onBlockReply: params.onBlockReply,
@@ -2166,6 +2167,7 @@ export async function runEmbeddedAttempt(
           enforceFinalTag: params.enforceFinalTag,
           silentExpected: params.silentExpected,
           config: params.config,
+          toolStrictnessMode,
           sessionKey: sandboxSessionKey,
           sessionId: params.sessionId,
           agentId: sessionAgentId,
