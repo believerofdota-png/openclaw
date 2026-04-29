@@ -1320,6 +1320,7 @@ export async function runEmbeddedAttempt(
       applyPiAutoCompactionGuard({
         settingsManager,
         contextEngineInfo: activeContextEngine?.info,
+        compactionMode: params.config?.agents?.defaults?.compaction?.mode,
       });
 
       // Sets compaction/pruning runtime state and returns extension factories
@@ -1344,6 +1345,12 @@ export async function runEmbeddedAttempt(
         settingsManager,
         cfg: params.config,
         contextTokenBudget: params.contextTokenBudget,
+      });
+      // Re-apply guard after reload, which can reset compactionEnabled back to true.
+      applyPiAutoCompactionGuard({
+        settingsManager,
+        contextEngineInfo: activeContextEngine?.info,
+        compactionMode: params.config?.agents?.defaults?.compaction?.mode,
       });
 
       // Get hook runner early so it's available when creating tools

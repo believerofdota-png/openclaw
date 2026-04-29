@@ -1,3 +1,4 @@
+import type { AgentCompactionMode } from "../config/types.agent-defaults.js";
 import type { OpenClawConfig } from "../config/types.openclaw.js";
 import type { ContextEngineInfo } from "../context-engine/types.js";
 import { MIN_PROMPT_BUDGET_RATIO, MIN_PROMPT_BUDGET_TOKENS } from "./pi-compaction-constants.js";
@@ -125,17 +126,23 @@ export function applyPiCompactionSettingsFromConfig(params: {
 /** Decide whether Pi's internal auto-compaction should be disabled for this run. */
 export function shouldDisablePiAutoCompaction(params: {
   contextEngineInfo?: ContextEngineInfo;
+  /** When "safeguard", OpenClaw owns the compaction lifecycle and Pi auto-compaction
+   *  must be disabled to prevent threshold conflicts (see #73003). */
+  compactionMode?: AgentCompactionMode;
 }): boolean {
-  return params.contextEngineInfo?.ownsCompaction === true;
+  return params.contextEngineInfo?.ownsCompaction === true || params.compactionMode === "safeguard";
 }
 
-/** Disable Pi auto-compaction via settings when a context engine owns compaction. */
+/** Disable Pi auto-compaction via settings when a context engine owns compaction
+ *  or safeguard mode is active. */
 export function applyPiAutoCompactionGuard(params: {
   settingsManager: PiSettingsManagerLike;
   contextEngineInfo?: ContextEngineInfo;
+  compactionMode?: AgentCompactionMode;
 }): { supported: boolean; disabled: boolean } {
   const disable = shouldDisablePiAutoCompaction({
     contextEngineInfo: params.contextEngineInfo,
+    compactionMode: params.compactionMode,
   });
   const hasMethod = typeof params.settingsManager.setCompactionEnabled === "function";
   if (!disable || !hasMethod) {
