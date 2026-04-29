@@ -30,6 +30,8 @@ type MockWebListener = {
   sendMessage: () => Promise<{ messageId: string }>;
   sendPoll: () => Promise<{ messageId: string }>;
   sendReaction: () => Promise<void>;
+  editMessage: () => Promise<{ messageId: string }>;
+  unsendMessage: () => Promise<void>;
   sendComposingTo: () => Promise<void>;
 };
 type UnknownMock = Mock<(...args: unknown[]) => unknown>;
@@ -256,6 +258,8 @@ export function createMockWebListener(): MockWebListener {
     sendMessage: vi.fn(async () => ({ messageId: "msg-1" })),
     sendPoll: vi.fn(async () => ({ messageId: "poll-1" })),
     sendReaction: vi.fn(async () => undefined),
+    editMessage: vi.fn(async () => ({ messageId: "msg-1" })),
+    unsendMessage: vi.fn(async () => undefined),
     sendComposingTo: vi.fn(async () => undefined),
   };
 }

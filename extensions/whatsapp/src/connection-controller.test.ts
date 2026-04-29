@@ -21,6 +21,8 @@ function createListenerStub(messageId = "ok") {
     sendMessage: vi.fn(async () => ({ messageId })),
     sendPoll: vi.fn(async () => ({ messageId })),
     sendReaction: vi.fn(async () => {}),
+    editMessage: vi.fn(async () => ({ messageId })),
+    unsendMessage: vi.fn(async () => {}),
     sendComposingTo: vi.fn(async () => {}),
   };
 }
