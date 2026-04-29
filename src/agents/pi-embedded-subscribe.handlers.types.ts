@@ -162,6 +162,7 @@ export type ToolHandlerParams = Pick<
   | "sessionId"
   | "agentId"
   | "toolResultFormat"
+  | "config"
 >;
 
 export type ToolHandlerState = Pick<
