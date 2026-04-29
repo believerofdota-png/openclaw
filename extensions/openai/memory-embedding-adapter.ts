@@ -33,6 +33,8 @@ export const openAiMemoryEmbeddingProviderAdapter: MemoryEmbeddingProviderAdapte
           baseUrl: client.baseUrl,
           model: client.model,
           headers: sanitizeEmbeddingCacheHeaders(client.headers, ["authorization"]),
+          queryTask: options.queryTask,
+          documentTask: options.documentTask,
         },
         batchEmbed: async (batch) => {
           const byCustomId = await runOpenAiEmbeddingBatches({
@@ -45,6 +47,7 @@ export const openAiMemoryEmbeddingProviderAdapter: MemoryEmbeddingProviderAdapte
               body: {
                 model: client.model,
                 input: chunk.text,
+                ...(options.documentTask ? { task: options.documentTask } : {}),
               },
             })),
             wait: batch.wait,

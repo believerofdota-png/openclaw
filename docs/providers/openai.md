@@ -204,6 +204,46 @@ The bundled `openai` plugin registers video generation through the `video_genera
 See [Video Generation](/tools/video-generation) for shared tool parameters, provider selection, and failover behavior.
 </Note>
 
+## Jina v5 embedding task parameters
+
+When routing Jina v5 embedding models (`jina-embeddings-v3`, `jina-embeddings-v4`)
+through the OpenAI-compatible `/v1/embeddings` endpoint, OpenClaw supports the Jina
+`task` parameter for task-specific LoRA adapters:
+
+```json5
+{
+  agents: {
+    defaults: {
+      memorySearch: {
+        provider: "openai",
+        model: "jina-embeddings-v3",
+        remote: {
+          baseUrl: "https://api.jina.ai/v1",
+          apiKey: "${JINA_API_KEY}",
+        },
+        queryTask: "retrieval.query",
+        documentTask: "retrieval.passage",
+      },
+    },
+  },
+}
+```
+
+| Key             | Type     | Description                                                        |
+| --------------- | -------- | ------------------------------------------------------------------ |
+| `queryTask`     | `string` | Task adapter for query-time embeddings (e.g. `"retrieval.query"`)   |
+| `documentTask`  | `string` | Task adapter for document/indexing embeddings (e.g. `"retrieval.passage"`) |
+
+Supported values: `"retrieval.query"`, `"retrieval.passage"`, `"text-matching"`,
+`"clustering"`, `"classification"`, `"separation"`.
+
+When left unset, Jina v5 uses general-purpose embeddings. The `task` parameter
+is included in the cache identity, so changing it triggers automatic cache
+invalidation for existing embeddings.
+
+See [Memory configuration](/reference/memory-config#jina-v5-task-specific-embeddings-openai-compatible)
+for the full memorySearch reference.
+
 ## Personality overlay
 
 OpenClaw adds a small OpenAI-specific prompt overlay for `openai/*` and `openai-codex/*` runs. The overlay keeps the assistant warm, collaborative, concise, and a little more emotionally expressive without replacing the base system prompt.

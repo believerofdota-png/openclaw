@@ -120,6 +120,51 @@ Changing model or `outputDimensionality` triggers an automatic full reindex.
 
 ---
 
+## Jina v5 task-specific embeddings (OpenAI-compatible)
+
+When using Jina v5 embedding models through an OpenAI-compatible endpoint,
+you can configure task-specific LoRA adapters to optimise embeddings for
+different retrieval and matching scenarios. This is controlled via the
+`queryTask` and `documentTask` fields under `memorySearch`:
+
+| Key             | Type     | Default | Description                                                        |
+| --------------- | -------- | ------- | ------------------------------------------------------------------ |
+| `queryTask`     | `string` | _none_  | Task adapter for query embeddings (e.g. `"retrieval.query"`)        |
+| `documentTask`  | `string` | _none_  | Task adapter for document/indexing embeddings (e.g. `"retrieval.passage"`) |
+
+Supported task values:
+- `"retrieval.query"` / `"retrieval.passage"` — asymmetric retrieval
+- `"text-matching"` — symmetric semantic matching
+- `"clustering"` — cluster-friendly embeddings
+- `"classification"` — classification-friendly embeddings
+- `"separation"` — separation-focused embeddings
+
+When left unset, Jina v5 defaults to general-purpose embeddings.
+
+```json5
+{
+  agents: {
+    defaults: {
+      memorySearch: {
+        provider: "openai",
+        model: "jina-embeddings-v3",
+        queryTask: "retrieval.query",
+        documentTask: "retrieval.passage",
+      },
+    },
+  },
+}
+```
+
+<Note>
+The `task` field is included in the embedding request body and in the
+cache identity, so changing task values triggers automatic cache invalidation.
+This parameter is forwarded only for OpenAI-compatible embedding providers;
+it is not applied to Mistral or LM Studio embedding providers.
+</Note>
+
+---
+
 ## Bedrock embedding config
 
 Bedrock uses the AWS SDK default credential chain -- no API keys needed.

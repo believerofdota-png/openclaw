@@ -13,6 +13,8 @@ export type OpenAiEmbeddingClient = {
   ssrfPolicy?: SsrFPolicy;
   fetchImpl?: typeof fetch;
   model: string;
+  queryTask?: string;
+  documentTask?: string;
 };
 
 const DEFAULT_OPENAI_BASE_URL = "https://api.openai.com/v1";
@@ -50,10 +52,15 @@ export async function createOpenAiEmbeddingProvider(
 export async function resolveOpenAiEmbeddingClient(
   options: MemoryEmbeddingProviderCreateOptions,
 ): Promise<OpenAiEmbeddingClient> {
-  return await resolveRemoteEmbeddingClient({
+  const client = await resolveRemoteEmbeddingClient({
     provider: "openai",
     options,
     defaultBaseUrl: DEFAULT_OPENAI_BASE_URL,
     normalizeModel: normalizeOpenAiModel,
   });
+  return {
+    ...client,
+    queryTask: options.queryTask,
+    documentTask: options.documentTask,
+  };
 }

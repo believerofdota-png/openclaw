@@ -680,6 +680,8 @@ export const MemorySearchSchema = z
     fallback: z.string().optional(),
     model: z.string().optional(),
     outputDimensionality: z.number().int().positive().optional(),
+    queryTask: z.string().optional(),
+    documentTask: z.string().optional(),
     local: z
       .object({
         modelPath: z.string().optional(),

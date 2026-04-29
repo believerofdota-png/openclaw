@@ -36,6 +36,8 @@ export type ResolvedMemorySearchConfig = {
   fallback: string;
   model: string;
   outputDimensionality?: number;
+  queryTask?: string;
+  documentTask?: string;
   local: {
     modelPath?: string;
     modelCacheDir?: string;
@@ -192,6 +194,8 @@ function mergeConfig(
   const modelDefault = provider === "auto" ? undefined : primaryAdapter?.defaultModel;
   const model = overrides?.model ?? defaults?.model ?? modelDefault ?? "";
   const outputDimensionality = overrides?.outputDimensionality ?? defaults?.outputDimensionality;
+  const queryTask = overrides?.queryTask ?? defaults?.queryTask;
+  const documentTask = overrides?.documentTask ?? defaults?.documentTask;
   const local = {
     modelPath: overrides?.local?.modelPath ?? defaults?.local?.modelPath,
     modelCacheDir: overrides?.local?.modelCacheDir ?? defaults?.local?.modelCacheDir,
@@ -304,6 +308,8 @@ function mergeConfig(
     fallback,
     model,
     outputDimensionality,
+    queryTask,
+    documentTask,
     local,
     store,
     chunking: { tokens: Math.max(1, chunking.tokens), overlap },

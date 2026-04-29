@@ -6,6 +6,7 @@ Docs: https://docs.openclaw.ai
 
 ### Changes
 
+- OpenAI embeddings: support Jina v5 `task` parameter via `queryTask`/`documentTask` config for task-specific LoRA adapters. Refs #74419. Thanks @seoseo-ai.
 - macOS/gateway: add `screen.snapshot` support for macOS app nodes, including runtime plumbing, default macOS allowlisting, and docs for monitor preview flows. (#67954) Thanks @BunsDev.
 
 ### Fixes

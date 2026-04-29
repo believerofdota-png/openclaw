@@ -24,6 +24,8 @@ export function resolveMemoryPrimaryProviderRequest(params: {
   model: string;
   remote: ResolvedMemorySearchConfig["remote"];
   outputDimensionality: ResolvedMemorySearchConfig["outputDimensionality"];
+  queryTask: ResolvedMemorySearchConfig["queryTask"];
+  documentTask: ResolvedMemorySearchConfig["documentTask"];
   fallback: ResolvedMemorySearchConfig["fallback"];
   local: ResolvedMemorySearchConfig["local"];
 } {
@@ -32,6 +34,8 @@ export function resolveMemoryPrimaryProviderRequest(params: {
     model: params.settings.model,
     remote: params.settings.remote,
     outputDimensionality: params.settings.outputDimensionality,
+    queryTask: params.settings.queryTask,
+    documentTask: params.settings.documentTask,
     fallback: params.settings.fallback,
     local: params.settings.local,
   };
@@ -76,6 +80,8 @@ export function resolveMemoryFallbackProviderRequest(params: {
   model: string;
   remote: ResolvedMemorySearchConfig["remote"];
   outputDimensionality: ResolvedMemorySearchConfig["outputDimensionality"];
+  queryTask: ResolvedMemorySearchConfig["queryTask"];
+  documentTask: ResolvedMemorySearchConfig["documentTask"];
   fallback: "none";
   local: ResolvedMemorySearchConfig["local"];
 } | null {
@@ -93,6 +99,8 @@ export function resolveMemoryFallbackProviderRequest(params: {
     model: resolveEmbeddingProviderFallbackModel(fallback, params.settings.model, params.cfg),
     remote: params.settings.remote,
     outputDimensionality: params.settings.outputDimensionality,
+    queryTask: params.settings.queryTask,
+    documentTask: params.settings.documentTask,
     fallback: "none",
     local: params.settings.local,
   };

@@ -12,6 +12,8 @@ export type RemoteEmbeddingClient = {
   ssrfPolicy?: SsrFPolicy;
   fetchImpl?: typeof fetch;
   model: string;
+  queryTask?: string;
+  documentTask?: string;
 };
 
 export function createRemoteEmbeddingProvider(params: {
@@ -23,16 +25,21 @@ export function createRemoteEmbeddingProvider(params: {
   const { client } = params;
   const url = `${client.baseUrl.replace(/\/$/, "")}/embeddings`;
 
-  const embed = async (input: string[]): Promise<number[][]> => {
+  const embed = async (input: string[], kind: "query" | "document"): Promise<number[][]> => {
     if (input.length === 0) {
       return [];
+    }
+    const body: Record<string, unknown> = { model: client.model, input };
+    const task = kind === "query" ? client.queryTask : client.documentTask;
+    if (task) {
+      body.task = task;
     }
     return await fetchRemoteEmbeddingVectors({
       url,
       headers: client.headers,
       ssrfPolicy: client.ssrfPolicy,
       fetchImpl: client.fetchImpl,
-      body: { model: client.model, input },
+      body,
       errorPrefix: params.errorPrefix,
     });
   };
@@ -42,10 +49,10 @@ export function createRemoteEmbeddingProvider(params: {
     model: client.model,
     ...(typeof params.maxInputTokens === "number" ? { maxInputTokens: params.maxInputTokens } : {}),
     embedQuery: async (text) => {
-      const [vec] = await embed([text]);
+      const [vec] = await embed([text], "query");
       return vec ?? [];
     },
-    embedBatch: embed,
+    embedBatch: async (texts) => await embed(texts, "document"),
   };
 }
 
