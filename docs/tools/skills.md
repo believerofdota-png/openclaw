@@ -366,6 +366,8 @@ watcher to use polling instead:
 OPENCLAW_SKILLS_WATCH_POLLING=1 OPENCLAW_SKILLS_WATCH_POLL_INTERVAL_MS=1000 pnpm openclaw gateway
 ```
 
+Invalid polling intervals are ignored. Values below `1` ms are treated as invalid.
+
 ## Token impact (skills list)
 
 When skills are eligible, OpenClaw injects a compact XML list of available skills into the system prompt (via `formatSkillsForPrompt` in `pi-coding-agent`). The cost is deterministic:

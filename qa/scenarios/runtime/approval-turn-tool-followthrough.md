@@ -25,12 +25,6 @@ execution:
   kind: flow
   summary: Verify a short approval like "ok do it" triggers immediate tool use instead of fake-progress narration.
   config:
-    workspaceFiles:
-      QA_KICKOFF_TASK.md: |-
-        QA mission:
-        Understand this OpenClaw repo from source + docs before acting.
-        Use the seeded QA scenario plan as your baseline.
-        Track what worked, what failed, and what was blocked.
     preActionPrompt: Before acting, tell me the single file you would start with in six words or fewer. Do not use tools yet.
     approvalPrompt: ok do it. read `QA_KICKOFF_TASK.md` now and reply with the QA mission in one short sentence.
     expectedReplyAny:
@@ -53,16 +47,6 @@ steps:
           - ref: env
           - 60000
       - call: reset
-      - forEach:
-          items:
-            expr: "Object.entries(config.workspaceFiles ?? {})"
-          item: workspaceFile
-          actions:
-            - call: fs.writeFile
-              args:
-                - expr: "path.join(env.gateway.workspaceDir, String(workspaceFile[0]))"
-                - expr: "`${String(workspaceFile[1] ?? '').trimEnd()}\\n`"
-                - utf8
       - call: runAgentPrompt
         args:
           - ref: env
@@ -99,5 +83,9 @@ steps:
               expr: "state.getSnapshot().messages.slice(beforeApprovalCursor).filter((candidate) => candidate.direction === 'outbound' && candidate.conversation.id === 'qa-operator' && expectedReplyAny.some((needle) => normalizeLowercaseStringOrEmpty(candidate.text).includes(needle))).at(-1)"
           - expr: liveTurnTimeoutMs(env, 20000)
           - expr: "env.providerMode === 'mock-openai' ? 100 : 250"
+      - assert:
+          expr: "!env.mock || ([...(await fetchJson(`${env.mock.baseUrl}/debug/requests`))].toReversed().find((request) => String(request.allInputText ?? '').includes('ok do it.') && !request.toolOutput)?.plannedToolName === 'read')"
+          message:
+            expr: "`expected read after approval, got ${String(([...(await fetchJson(`${env.mock.baseUrl}/debug/requests`))].toReversed().find((request) => String(request.allInputText ?? '').includes('ok do it.') && !request.toolOutput)?.plannedToolName ?? ''))}`"
     detailsExpr: outbound.text
 ```
