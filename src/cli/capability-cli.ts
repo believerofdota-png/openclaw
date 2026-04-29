@@ -686,9 +686,8 @@ async function runModelRun(params: {
     if ("error" in prepared) {
       throw new Error(prepared.error);
     }
-    const selectedProvider =
-      "selection" in prepared ? prepared.selection.provider : prepared.model.provider;
-    const selectedModel = "selection" in prepared ? prepared.selection.modelId : prepared.model.id;
+    const selectedProvider = prepared.model.provider;
+    const selectedModel = prepared.model.id;
     const result = await completeWithPreparedSimpleCompletionModel({
       model: prepared.model,
       auth: prepared.auth,
