@@ -134,6 +134,7 @@ import {
   consumeSystemEventEntries,
   peekSystemEventEntries,
   resolveSystemEventDeliveryContext,
+  restoreSystemEventEntries,
 } from "./system-events.js";
 
 export type HeartbeatDeps = OutboundSendDeps &
@@ -1243,7 +1244,16 @@ export async function runHeartbeatOnce(opts: {
     if (!preflight.shouldInspectPendingEvents || preflight.pendingEventEntries.length === 0) {
       return;
     }
+    if (!hasExecCompletion) {
+      consumeSystemEventEntries(sessionKey, preflight.pendingEventEntries);
+      return;
+    }
+
+    const deferredEntries = preflight.pendingEventEntries.filter(
+      (event) => !isExecCompletionEvent(event.text),
+    );
     consumeSystemEventEntries(sessionKey, preflight.pendingEventEntries);
+    restoreSystemEventEntries(sessionKey, deferredEntries);
   };
 
   const promptWithHeartbeatTool = appendHeartbeatResponseToolPrompt(prompt);
