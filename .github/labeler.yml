@@ -249,6 +249,10 @@
   - changed-files:
       - any-glob-to-any-file:
           - "extensions/webhooks/**"
+"extensions: search":
+  - changed-files:
+      - any-glob-to-any-file:
+          - "extensions/search/**"
 "extensions: device-pair":
   - changed-files:
       - any-glob-to-any-file:

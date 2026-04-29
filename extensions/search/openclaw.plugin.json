@@ -1,0 +1,10 @@
+{
+  "id": "search",
+  "name": "Search",
+  "description": "Experimental plugin that mounts multiple Express endpoints behind one Gateway HTTP route.",
+  "configSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {}
+  }
+}
