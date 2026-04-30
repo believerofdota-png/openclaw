@@ -12,6 +12,8 @@ import {
   resolveDefaultModelForAgent,
 } from "openclaw/plugin-sdk/agent-runtime";
 import type { OpenClawConfig } from "openclaw/plugin-sdk/config-types";
+import type { MemorySearchResult } from "openclaw/plugin-sdk/memory-core-host-engine-storage";
+import { getActiveMemorySearchManager } from "openclaw/plugin-sdk/memory-host-search";
 import {
   resolveLivePluginConfigObject,
   resolvePluginConfigObject,
@@ -45,6 +47,8 @@ const DEFAULT_PARTIAL_TRANSCRIPT_MAX_CHARS = 32_000;
 const DEFAULT_TRANSCRIPT_READ_MAX_LINES = 2_000;
 const DEFAULT_TRANSCRIPT_READ_MAX_BYTES = 50 * 1024 * 1024;
 const TIMEOUT_PARTIAL_DATA_GRACE_MS = 50;
+const DIRECT_RECALL_FALLBACK_DELAY_MS = 750;
+const DIRECT_RECALL_MAX_RESULTS = 4;
 
 const NO_RECALL_VALUES = new Set([
   "",
@@ -381,6 +385,31 @@ function resolveQmdSearchMode(value: unknown): ActiveMemoryQmdSearchMode {
     return value;
   }
   return DEFAULT_QMD_SEARCH_MODE;
+}
+
+function resolveMemorySearchQmdMode(
+  mode: ActiveMemoryQmdSearchMode,
+): "query" | "search" | "vsearch" | undefined {
+  return mode === "inherit" ? undefined : mode;
+}
+
+function delay(ms: number, signal?: AbortSignal): Promise<void> {
+  if (ms <= 0 || signal?.aborted) {
+    return signal?.aborted ? Promise.reject(signal.reason) : Promise.resolve();
+  }
+  return new Promise<void>((resolve, reject) => {
+    const cleanup = () => signal?.removeEventListener("abort", onAbort);
+    const timer = setTimeout(() => {
+      cleanup();
+      resolve();
+    }, ms);
+    const onAbort = () => {
+      clearTimeout(timer);
+      cleanup();
+      reject(signal?.reason ?? new Error("aborted"));
+    };
+    signal?.addEventListener("abort", onAbort, { once: true });
+  });
 }
 
 function hasDeprecatedModelFallbackPolicy(pluginConfig: unknown): boolean {
@@ -1607,6 +1636,92 @@ function readActiveMemorySearchDebugFromRunResult(
   );
 }
 
+function formatDirectMemorySearchSummary(params: {
+  results: MemorySearchResult[];
+  maxChars: number;
+}): string {
+  const parts: string[] = [];
+  const seen = new Set<string>();
+  for (const result of params.results) {
+    const snippet = sanitizeDebugText(result.snippet);
+    if (!snippet || seen.has(snippet)) {
+      continue;
+    }
+    seen.add(snippet);
+    const source = sanitizeDebugText(
+      `${result.path}:${Math.max(1, Math.floor(result.startLine))}-${Math.max(
+        1,
+        Math.floor(result.endLine),
+      )}`,
+    );
+    parts.push(source ? `${snippet} (${source})` : snippet);
+    const joined = parts.join(" ");
+    if (joined.length >= params.maxChars) {
+      return joined.slice(0, params.maxChars).trim();
+    }
+  }
+  return parts.join(" ").slice(0, params.maxChars).trim();
+}
+
+async function runDirectMemoryRecall(params: {
+  config: ResolvedActiveRecallPluginConfig;
+  runtimeConfig: OpenClawConfig;
+  agentId: string;
+  sessionKey?: string;
+  query: string;
+}): Promise<RecallSubagentResult> {
+  const startedAt = Date.now();
+  const runtime = await getActiveMemorySearchManager({
+    cfg: params.runtimeConfig,
+    agentId: params.agentId,
+  });
+  if (!runtime.manager) {
+    return {
+      rawReply: "NONE",
+      searchDebug: {
+        error: runtime.error ?? "memory search unavailable",
+        warning: "Memory search is unavailable.",
+        action: "Check memory plugin status and retry.",
+      },
+    };
+  }
+  const runtimeDebug: Array<{
+    configuredMode?: string;
+    effectiveMode?: string;
+    fallback?: string;
+  }> = [];
+  const results = await runtime.manager.search(params.query, {
+    maxResults: DIRECT_RECALL_MAX_RESULTS,
+    sessionKey: params.sessionKey,
+    qmdSearchModeOverride: resolveMemorySearchQmdMode(params.config.qmd.searchMode),
+    sources: ["memory"],
+    onDebug: (debug) => {
+      runtimeDebug.push(debug);
+    },
+  });
+  const status = runtime.manager.status();
+  const latestDebug = runtimeDebug.at(-1);
+  const searchDebug: ActiveMemorySearchDebug = {
+    backend: status.backend,
+    configuredMode: latestDebug?.configuredMode,
+    effectiveMode:
+      status.backend === "qmd"
+        ? (latestDebug?.effectiveMode ?? latestDebug?.configuredMode)
+        : "n/a",
+    fallback: latestDebug?.fallback,
+    searchMs: Math.max(0, Date.now() - startedAt),
+    hits: results.length,
+  };
+  const summary = formatDirectMemorySearchSummary({
+    results,
+    maxChars: params.config.maxSummaryChars,
+  });
+  return {
+    rawReply: summary || "NONE",
+    searchDebug,
+  };
+}
+
 function extractAssistantTextFromSessionRecord(value: unknown): string {
   const record = asRecord(value);
   if (!record) {
@@ -2118,59 +2233,126 @@ async function runRecallSubagent(params: {
 
   try {
     const embeddedConfig = applyActiveMemoryRuntimeConfigSnapshot(params.api.config, params.config);
-    const result = await params.api.runtime.agent.runEmbeddedPiAgent({
-      sessionId: subagentSessionId,
-      sessionKey: subagentSessionKey,
-      agentId: params.agentId,
-      messageChannel,
-      messageProvider,
-      sessionFile,
-      workspaceDir,
-      agentDir,
-      config: embeddedConfig,
-      prompt,
-      provider: modelRef.provider,
-      model: modelRef.model,
-      timeoutMs: params.config.timeoutMs,
-      runId: subagentSessionId,
-      trigger: "manual",
-      embeddedMode: "memory-only",
-      toolsAllow: ["memory_recall", "memory_search", "memory_get"],
-      disableMessageTool: true,
-      bootstrapContextMode: "lightweight",
-      verboseLevel: "off",
-      thinkLevel: params.config.thinking,
-      reasoningLevel: "off",
-      silentExpected: true,
-      authProfileFailurePolicy: "local",
-      cleanupBundleMcpOnRunEnd: true,
-      abortSignal: params.abortSignal,
-    });
+    const subagentAbort = new AbortController();
+    const abortFromParent = () => subagentAbort.abort(params.abortSignal?.reason);
     if (params.abortSignal?.aborted) {
-      const reason = params.abortSignal.reason;
-      if (reason instanceof Error) {
-        throw reason;
-      }
-      const abortErr =
-        reason !== undefined
-          ? new Error("Operation aborted", { cause: reason })
-          : new Error("Operation aborted");
-      abortErr.name = "AbortError";
-      throw abortErr;
+      abortFromParent();
+    } else {
+      params.abortSignal?.addEventListener("abort", abortFromParent, { once: true });
     }
-    const rawReply = (result.payloads ?? [])
-      .map((payload) => payload.text?.trim() ?? "")
-      .filter(Boolean)
-      .join("\n")
-      .trim();
-    const searchDebug =
-      (await readActiveMemorySearchDebug(sessionFile)) ??
-      readActiveMemorySearchDebugFromRunResult(result);
-    return {
-      rawReply: rawReply || "NONE",
-      transcriptPath: params.config.persistTranscripts ? sessionFile : undefined,
-      searchDebug,
-    };
+    const embeddedPromise = (async (): Promise<RecallSubagentResult> => {
+      const result = await params.api.runtime.agent.runEmbeddedPiAgent({
+        sessionId: subagentSessionId,
+        sessionKey: subagentSessionKey,
+        agentId: params.agentId,
+        messageChannel,
+        messageProvider,
+        sessionFile,
+        workspaceDir,
+        agentDir,
+        config: embeddedConfig,
+        prompt,
+        provider: modelRef.provider,
+        model: modelRef.model,
+        timeoutMs: params.config.timeoutMs,
+        runId: subagentSessionId,
+        trigger: "manual",
+        embeddedMode: "memory-only",
+        toolsAllow: ["memory_recall", "memory_search", "memory_get"],
+        disableMessageTool: true,
+        bootstrapContextMode: "lightweight",
+        verboseLevel: "off",
+        thinkLevel: params.config.thinking,
+        reasoningLevel: "off",
+        silentExpected: true,
+        authProfileFailurePolicy: "local",
+        cleanupBundleMcpOnRunEnd: true,
+        abortSignal: subagentAbort.signal,
+      });
+      if (params.abortSignal?.aborted) {
+        const reason = params.abortSignal.reason;
+        if (reason instanceof Error) {
+          throw reason;
+        }
+        const abortErr =
+          reason !== undefined
+            ? new Error("Operation aborted", { cause: reason })
+            : new Error("Operation aborted");
+        abortErr.name = "AbortError";
+        throw abortErr;
+      }
+      const rawReply = (result.payloads ?? [])
+        .map((payload) => payload.text?.trim() ?? "")
+        .filter(Boolean)
+        .join("\n")
+        .trim();
+      const searchDebug =
+        (await readActiveMemorySearchDebug(sessionFile)) ??
+        readActiveMemorySearchDebugFromRunResult(result);
+      return {
+        rawReply: rawReply || "NONE",
+        transcriptPath: params.config.persistTranscripts ? sessionFile : undefined,
+        searchDebug,
+      };
+    })()
+      .catch(async (error) => {
+        if (subagentAbort.signal.aborted) {
+          const partialReply = await readPartialAssistantText(sessionFile);
+          const searchDebug = partialReply
+            ? await readActiveMemorySearchDebug(sessionFile)
+            : undefined;
+          attachPartialTimeoutData(error, partialReply, searchDebug);
+        }
+        throw error;
+      })
+      .finally(() => {
+        params.abortSignal?.removeEventListener("abort", abortFromParent);
+      });
+    const directAbort = new AbortController();
+    const abortDirectFromParent = () => directAbort.abort(params.abortSignal?.reason);
+    if (params.abortSignal?.aborted) {
+      abortDirectFromParent();
+    } else {
+      params.abortSignal?.addEventListener("abort", abortDirectFromParent, { once: true });
+    }
+    const directPromise = delay(DIRECT_RECALL_FALLBACK_DELAY_MS, directAbort.signal)
+      .then(() =>
+        runDirectMemoryRecall({
+          config: params.config,
+          runtimeConfig: embeddedConfig,
+          agentId: params.agentId,
+          sessionKey: parentSessionKey,
+          query: params.query,
+        }),
+      )
+      .catch((error): RecallSubagentResult => {
+        if (params.abortSignal?.aborted || directAbort.signal.aborted) {
+          throw error;
+        }
+        return {
+          rawReply: "NONE",
+          searchDebug: {
+            error: error instanceof Error ? error.message : String(error),
+            warning: "Direct memory search failed.",
+            action: "Check memory plugin status and retry.",
+          },
+        };
+      })
+      .finally(() => {
+        params.abortSignal?.removeEventListener("abort", abortDirectFromParent);
+      });
+    const first = await Promise.race([
+      embeddedPromise.then((result) => ({ source: "embedded" as const, result })),
+      directPromise.then((result) => ({ source: "direct" as const, result })),
+    ]);
+    if (first.source === "direct") {
+      subagentAbort.abort(new Error("direct memory recall completed"));
+      embeddedPromise.catch(() => undefined);
+    } else {
+      directAbort.abort(new Error("embedded memory recall completed"));
+      directPromise.catch(() => undefined);
+    }
+    return first.result;
   } catch (error) {
     if (params.abortSignal?.aborted) {
       const partialReply = await readPartialAssistantText(sessionFile);
@@ -2375,8 +2557,12 @@ async function maybeResolveActiveRecall(params: {
     resetCircuitBreaker(cbKey);
     return result;
   } catch (error) {
-    if (controller.signal.aborted) {
-      const partialTimeoutData = readPartialTimeoutData(error);
+    const partialTimeoutData = readPartialTimeoutData(error);
+    if (
+      controller.signal.aborted ||
+      partialTimeoutData.rawReply ||
+      partialTimeoutData.searchDebug
+    ) {
       const result = await buildTimeoutRecallResult({
         elapsedMs: Date.now() - startedAt,
         maxSummaryChars: params.config.maxSummaryChars,

@@ -4,8 +4,11 @@ import path from "node:path";
 import type { AgentMessage } from "@mariozechner/pi-agent-core";
 import {
   createAgentSession,
+  createExtensionRuntime,
   DefaultResourceLoader,
+  type ResourceLoader,
   SessionManager,
+  SettingsManager,
 } from "@mariozechner/pi-coding-agent";
 import { isAcpRuntimeSpawnAvailable } from "../../../acp/runtime/availability.js";
 import { filterHeartbeatPairs } from "../../../auto-reply/heartbeat-filter.js";
@@ -520,6 +523,20 @@ const MEMORY_ONLY_EMBEDDED_SYSTEM_PROMPT =
   "You are a memory retrieval worker for another OpenClaw agent. " +
   "Use only the available memory tools. Return either NONE or concise memory context relevant to the final answer.";
 
+function createMemoryOnlyEmbeddedResourceLoader(systemPrompt: string): ResourceLoader {
+  return {
+    getExtensions: () => ({ extensions: [], errors: [], runtime: createExtensionRuntime() }),
+    getSkills: () => ({ skills: [], diagnostics: [] }),
+    getPrompts: () => ({ prompts: [], diagnostics: [] }),
+    getThemes: () => ({ themes: [], diagnostics: [] }),
+    getAgentsFiles: () => ({ agentsFiles: [] }),
+    getSystemPrompt: () => systemPrompt,
+    getAppendSystemPrompt: () => [],
+    extendResources: () => {},
+    reload: async () => {},
+  };
+}
+
 export function isMemoryOnlyEmbeddedToolsAllow(toolsAllow?: string[]): boolean {
   if (!toolsAllow || toolsAllow.length === 0) {
     return false;
@@ -589,13 +606,7 @@ async function runMemoryOnlyEmbeddedAttempt(
     throw emptyExplicitToolAllowlistError;
   }
 
-  await repairSessionFileIfNeeded({
-    sessionFile: params.sessionFile,
-    warn: (message) => log.warn(message),
-  });
-  await fs.mkdir(path.dirname(params.sessionFile), { recursive: true });
-
-  const sessionManager = guardSessionManager(SessionManager.open(params.sessionFile), {
+  const sessionManager = guardSessionManager(SessionManager.inMemory(params.resolvedWorkspace), {
     agentId: params.sessionAgentId,
     sessionKey: params.sessionKey,
     config: params.config,
@@ -603,25 +614,13 @@ async function runMemoryOnlyEmbeddedAttempt(
     inputProvenance: params.inputProvenance,
     allowedToolNames: new Set(effectiveTools.map((tool) => tool.name)),
   });
-  const settingsManager = createPreparedEmbeddedPiSettingsManager({
-    cwd: params.effectiveWorkspace,
-    agentDir,
-    cfg: params.config,
-    contextTokenBudget: params.contextTokenBudget,
+  const settingsManager = SettingsManager.inMemory({
+    defaultProvider: params.provider,
+    defaultModel: params.modelId,
+    defaultThinkingLevel: mapThinkingLevel(params.thinkLevel),
+    compaction: { enabled: false },
   });
-  const resourceLoader = new DefaultResourceLoader({
-    cwd: params.resolvedWorkspace,
-    agentDir,
-    settingsManager,
-    noExtensions: true,
-    noSkills: true,
-    noPromptTemplates: true,
-    noThemes: true,
-    noContextFiles: true,
-    systemPrompt: MEMORY_ONLY_EMBEDDED_SYSTEM_PROMPT,
-    appendSystemPrompt: [],
-  });
-  await resourceLoader.reload();
+  const resourceLoader = createMemoryOnlyEmbeddedResourceLoader(MEMORY_ONLY_EMBEDDED_SYSTEM_PROMPT);
   const sessionToolAllowlist = toSessionToolAllowlist(collectRegisteredToolNames(effectiveTools));
   const { session } = await createAgentSession({
     cwd: params.resolvedWorkspace,

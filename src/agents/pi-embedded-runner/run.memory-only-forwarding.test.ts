@@ -1,4 +1,5 @@
-import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeAll, beforeEach, describe, expect, it } from "vitest";
+import type { CommandQueueEnqueueFn } from "../../process/command-queue.types.js";
 import { makeAttemptResult } from "./run.overflow-compaction.fixture.js";
 import {
   loadRunOverflowCompactionHarness,
@@ -40,7 +41,11 @@ describe("runEmbeddedPiAgent memory-only forwarding", () => {
 
   it("bypasses the global embedded lane for memory-only runs", async () => {
     mockedRunEmbeddedAttempt.mockResolvedValueOnce(makeAttemptResult());
-    const enqueue = vi.fn(async <T>(task: () => Promise<T>): Promise<T> => await task());
+    let enqueueCallCount = 0;
+    const enqueue: CommandQueueEnqueueFn = async <T>(task: () => Promise<T>): Promise<T> => {
+      enqueueCallCount += 1;
+      return await task();
+    };
 
     await runEmbeddedPiAgent({
       ...overflowBaseRunParams,
@@ -56,6 +61,6 @@ describe("runEmbeddedPiAgent memory-only forwarding", () => {
         embeddedMode: "memory-only",
       }),
     );
-    expect(enqueue).toHaveBeenCalledTimes(1);
+    expect(enqueueCallCount).toBe(1);
   });
 });
