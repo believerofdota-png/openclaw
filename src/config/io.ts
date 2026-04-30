@@ -155,6 +155,7 @@ type ShippedPluginInstallConfigReadMigration = {
 
 const CONFIG_HEALTH_STATE_FILENAME = "config-health.json";
 const loggedInvalidConfigs = new Set<string>();
+const loggedLegacyAgentLlmTimeoutWarnings = new Set<string>();
 
 type ConfigHealthFingerprint = {
   hash: string;
@@ -927,6 +928,56 @@ function warnOnConfigMiskeys(raw: unknown, logger: Pick<typeof console, "warn">)
   }
 }
 
+function readLegacyAgentLlmIdleTimeoutSeconds(sourceRaw: unknown): number | null {
+  if (!isRecord(sourceRaw)) {
+    return null;
+  }
+  const agents = sourceRaw.agents;
+  if (!isRecord(agents)) {
+    return null;
+  }
+  const defaults = agents.defaults;
+  if (!isRecord(defaults)) {
+    return null;
+  }
+  const llm = defaults.llm;
+  if (!isRecord(llm)) {
+    return null;
+  }
+  const idleTimeoutSeconds = llm.idleTimeoutSeconds;
+  return typeof idleTimeoutSeconds === "number" && Number.isFinite(idleTimeoutSeconds)
+    ? idleTimeoutSeconds
+    : null;
+}
+
+function warnOnLegacyAgentLlmTimeoutConfig(params: {
+  configPath: string;
+  sourceRaw: unknown;
+  legacyIssues: LegacyConfigIssue[];
+  logger: Pick<typeof console, "warn">;
+}): void {
+  const issue = params.legacyIssues.find((candidate) => candidate.path === "agents.defaults.llm");
+  if (!issue) {
+    return;
+  }
+  const idleTimeoutSeconds = readLegacyAgentLlmIdleTimeoutSeconds(params.sourceRaw);
+  const warningKey = `${params.configPath}:${issue.path}:${idleTimeoutSeconds ?? "unknown"}`;
+  if (loggedLegacyAgentLlmTimeoutWarnings.has(warningKey)) {
+    return;
+  }
+  loggedLegacyAgentLlmTimeoutWarnings.add(warningKey);
+
+  const replacement =
+    idleTimeoutSeconds !== null
+      ? `set models.providers.<id>.timeoutSeconds: ${idleTimeoutSeconds} for slow providers`
+      : "set models.providers.<id>.timeoutSeconds for slow providers";
+  params.logger.warn(
+    `Config legacy compatibility warning:\n- agents.defaults.llm${
+      idleTimeoutSeconds !== null ? ".idleTimeoutSeconds" : ""
+    }: legacy config no longer controls model idle timeouts; ${replacement} or run "openclaw doctor --fix".`,
+  );
+}
+
 function stampConfigVersion(cfg: OpenClawConfig): OpenClawConfig {
   const now = new Date().toISOString();
   return {
@@ -1511,6 +1562,12 @@ export function createConfigIO(
       );
       const resolvedConfig = readResolution.resolvedConfigRaw;
       const legacyResolution = resolveLegacyConfigForRead(resolvedConfig, effectiveParsed);
+      warnOnLegacyAgentLlmTimeoutConfig({
+        configPath,
+        sourceRaw: effectiveParsed,
+        legacyIssues: legacyResolution.sourceLegacyIssues,
+        logger: deps.logger,
+      });
       const installMigration = migrateAndStripShippedPluginInstallConfigRecords(
         legacyResolution.effectiveConfigRaw,
         { rootConfigRaw: effectiveParsed },
