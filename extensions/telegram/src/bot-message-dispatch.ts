@@ -1106,8 +1106,16 @@ export const dispatchTelegramMessage = async ({
                     pushPreviewToolProgress(toolName ? `tool: ${toolName}` : "tool running");
                   },
                   onItemEvent: async (payload) => {
+                    const toolProgress =
+                      payload.kind === "tool" && payload.name
+                        ? `tool: ${payload.name}${payload.meta ? ` ${payload.meta}` : ""}`
+                        : undefined;
                     pushPreviewToolProgress(
-                      payload.progressText ?? payload.summary ?? payload.title ?? payload.name,
+                      payload.progressText ??
+                        payload.summary ??
+                        toolProgress ??
+                        payload.title ??
+                        payload.name,
                     );
                   },
                   onPlanUpdate: async (payload) => {

@@ -84,6 +84,7 @@ export type GetReplyOptions = {
     kind?: string;
     title?: string;
     name?: string;
+    meta?: string;
     phase?: string;
     status?: string;
     summary?: string;
