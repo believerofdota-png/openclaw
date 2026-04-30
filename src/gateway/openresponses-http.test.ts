@@ -1281,4 +1281,132 @@ describe("OpenResponses HTTP API (e2e)", () => {
       );
     },
   );
+
+  it("does not surface built-in tool calls when exposeBuiltInToolCalls is unset", async () => {
+    const port = enabledPort;
+    agentCommand.mockClear();
+    agentCommand.mockImplementationOnce((async (opts: unknown) => {
+      const runId = (opts as { runId?: string } | undefined)?.runId;
+      if (runId) {
+        emitAgentEvent({
+          runId,
+          stream: "tool",
+          data: { phase: "start", name: "bash", toolCallId: "tc_1", args: { command: "ls" } },
+        });
+      }
+      return { payloads: [{ text: "all done" }] };
+    }) as never);
+
+    const res = await postResponses(port, { model: "openclaw", input: "hi" });
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as { output?: Array<{ type: string; name?: string }> };
+    expect(body.output?.some((item) => item.type === "function_call")).toBe(false);
+  });
+
+  it("surfaces built-in tool calls as function_call items when exposeBuiltInToolCalls is true", async () => {
+    await writeGatewayConfig({
+      gateway: {
+        http: {
+          endpoints: {
+            responses: { enabled: true, exposeBuiltInToolCalls: true },
+          },
+        },
+      },
+    });
+
+    const port = await getFreePort();
+    const server = await startServer(port, { openResponsesEnabled: true });
+    try {
+      agentCommand.mockClear();
+      agentCommand.mockImplementationOnce((async (opts: unknown) => {
+        const runId = (opts as { runId?: string } | undefined)?.runId;
+        if (runId) {
+          emitAgentEvent({
+            runId,
+            stream: "tool",
+            data: { phase: "start", name: "bash", toolCallId: "tc_1", args: { command: "ls" } },
+          });
+          emitAgentEvent({
+            runId,
+            stream: "tool",
+            data: { phase: "start", name: "read", toolCallId: "tc_2", args: { path: "x" } },
+          });
+        }
+        return { payloads: [{ text: "all done" }] };
+      }) as never);
+
+      const res = await postResponses(port, { model: "openclaw", input: "hi" });
+      expect(res.status).toBe(200);
+      const body = (await res.json()) as {
+        output?: Array<{ type: string; name?: string; arguments?: string }>;
+      };
+      const functionCalls = (body.output ?? []).filter((item) => item.type === "function_call");
+      expect(functionCalls.map((c) => c.name)).toEqual(["bash", "read"]);
+      expect(JSON.parse(functionCalls[0]?.arguments ?? "{}")).toEqual({ command: "ls" });
+      expect(body.output?.some((item) => item.type === "message")).toBe(true);
+    } finally {
+      await server.close({ reason: "expose builtin tools test done" });
+      await writeGatewayConfig({});
+    }
+  });
+
+  it("emits SSE function_call items for built-in tools while streaming", async () => {
+    await writeGatewayConfig({
+      gateway: {
+        http: {
+          endpoints: {
+            responses: { enabled: true, exposeBuiltInToolCalls: true },
+          },
+        },
+      },
+    });
+
+    const port = await getFreePort();
+    const server = await startServer(port, { openResponsesEnabled: true });
+    try {
+      agentCommand.mockClear();
+      agentCommand.mockImplementationOnce((async (opts: unknown) => {
+        const typed = opts as { runId?: string } | undefined;
+        const runId = typed?.runId;
+        if (runId) {
+          emitAgentEvent({
+            runId,
+            stream: "tool",
+            data: { phase: "start", name: "bash", toolCallId: "tc_s1", args: { command: "ls" } },
+          });
+        }
+        return buildAssistantDeltaResult({
+          opts,
+          emit: emitAgentEvent,
+          deltas: ["he", "llo"],
+          text: "hello",
+        });
+      }) as never);
+
+      const res = await postResponses(port, {
+        stream: true,
+        model: "openclaw",
+        input: "hi",
+      });
+      expect(res.status).toBe(200);
+      const events = parseSseEvents(await res.text());
+
+      const addedFunctionCalls = events
+        .filter((e) => e.event === "response.output_item.added")
+        .map((e) => JSON.parse(e.data) as { item?: { type?: string; name?: string } })
+        .filter((p) => p.item?.type === "function_call");
+      expect(addedFunctionCalls.map((p) => p.item?.name)).toContain("bash");
+
+      const completed = events.find((e) => e.event === "response.completed");
+      const completedOutput = (
+        JSON.parse(completed?.data ?? "{}") as {
+          response?: { output?: Array<Record<string, unknown>> };
+        }
+      ).response?.output;
+      expect(completedOutput?.some((item) => item.type === "function_call")).toBe(true);
+    } finally {
+      await server.close({ reason: "expose builtin tools streaming test done" });
+      await writeGatewayConfig({});
+    }
+  });
 });

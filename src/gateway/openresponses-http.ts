@@ -274,6 +274,89 @@ function extractClientTools(body: CreateResponseBody): ClientToolDefinition[] {
   }));
 }
 
+type CapturedBuiltInToolCall = {
+  itemId: string;
+  callId: string;
+  name: string;
+  arguments: string;
+};
+
+type BuiltInToolCallCapture = {
+  dispose: () => void;
+  drain: () => CapturedBuiltInToolCall[];
+  onCapture: (cb: (call: CapturedBuiltInToolCall) => void) => void;
+};
+
+function stringifyToolArgs(args: unknown): string {
+  if (args === undefined || args === null) {
+    return "{}";
+  }
+  if (typeof args === "string") {
+    return args;
+  }
+  try {
+    return JSON.stringify(args);
+  } catch {
+    return "{}";
+  }
+}
+
+function createBuiltInToolCallCapture(params: {
+  runId: string;
+  clientToolNames: Set<string>;
+}): BuiltInToolCallCapture {
+  const captured: CapturedBuiltInToolCall[] = [];
+  const seenToolCallIds = new Set<string>();
+  const listeners: Array<(call: CapturedBuiltInToolCall) => void> = [];
+  const unsubscribe = onAgentEvent((evt) => {
+    if (evt.runId !== params.runId) {
+      return;
+    }
+    if (evt.stream !== "tool") {
+      return;
+    }
+    if (evt.data?.phase !== "start") {
+      return;
+    }
+    const name = typeof evt.data.name === "string" ? evt.data.name.trim() : "";
+    if (!name) {
+      return;
+    }
+    if (params.clientToolNames.has(name)) {
+      return;
+    }
+    const toolCallId =
+      typeof evt.data.toolCallId === "string" && evt.data.toolCallId.trim().length > 0
+        ? evt.data.toolCallId
+        : `builtin_${randomUUID()}`;
+    if (seenToolCallIds.has(toolCallId)) {
+      return;
+    }
+    seenToolCallIds.add(toolCallId);
+    const call: CapturedBuiltInToolCall = {
+      itemId: `call_${randomUUID()}`,
+      callId: toolCallId,
+      name,
+      arguments: stringifyToolArgs(evt.data.args),
+    };
+    captured.push(call);
+    for (const cb of listeners) {
+      try {
+        cb(call);
+      } catch (err) {
+        logWarn(`openresponses: built-in tool capture listener failed: ${String(err)}`);
+      }
+    }
+  });
+  return {
+    dispose: unsubscribe,
+    drain: () => captured.slice(),
+    onCapture: (cb) => {
+      listeners.push(cb);
+    },
+  };
+}
+
 function applyToolChoice(params: {
   tools: ClientToolDefinition[];
   toolChoice: CreateResponseBody["tool_choice"];
@@ -678,8 +761,21 @@ export async function handleOpenResponsesHttpRequest(
       ? { maxTokens: payload.max_output_tokens }
       : undefined;
 
+  const exposeBuiltInToolCalls = opts.config?.exposeBuiltInToolCalls === true;
+  const clientToolNameSet = new Set<string>(
+    resolvedClientTools
+      .map((tool) => tool.function?.name?.trim())
+      .filter((name): name is string => typeof name === "string" && name.length > 0),
+  );
+
   if (!stream) {
     const stopWatchingDisconnect = watchClientDisconnect(req, res, abortController);
+    const builtInCapture = exposeBuiltInToolCalls
+      ? createBuiltInToolCallCapture({
+          runId: responseId,
+          clientToolNames: clientToolNameSet,
+        })
+      : undefined;
     try {
       const result = await runResponsesAgentCommand({
         message: prompt.message,
@@ -705,6 +801,16 @@ export async function handleOpenResponsesHttpRequest(
       const meta = (result as { meta?: unknown } | null)?.meta;
       const { stopReason, pendingToolCalls } = resolveStopReasonAndPendingToolCalls(meta);
 
+      const builtInToolItems: OutputItem[] = (builtInCapture?.drain() ?? []).map((call) =>
+        createFunctionCallOutputItem({
+          id: call.itemId,
+          callId: call.callId,
+          name: call.name,
+          arguments: call.arguments,
+          status: "completed",
+        }),
+      );
+
       // If agent called a client tool, return function_call (and any assistant text) to caller
       if (stopReason === "tool_calls" && pendingToolCalls && pendingToolCalls.length > 0) {
         const functionCall = pendingToolCalls[0];
@@ -729,6 +835,7 @@ export async function handleOpenResponsesHttpRequest(
             }),
           );
         }
+        output.push(...builtInToolItems);
         output.push(
           createFunctionCallOutputItem({
             id: functionCallItemId,
@@ -763,6 +870,7 @@ export async function handleOpenResponsesHttpRequest(
         model,
         status: "completed",
         output: [
+          ...builtInToolItems,
           createAssistantOutputItem({
             id: outputItemId,
             text: content,
@@ -801,6 +909,7 @@ export async function handleOpenResponsesHttpRequest(
       rememberResponseSession();
       sendJson(res, 500, response);
     } finally {
+      builtInCapture?.dispose();
       stopWatchingDisconnect();
     }
     return true;
@@ -820,6 +929,47 @@ export async function handleOpenResponsesHttpRequest(
   let finalUsage: Usage | undefined;
   let finalizeRequested: { status: ResponseResource["status"]; text: string } | null = null;
 
+  const streamBuiltInCapture = exposeBuiltInToolCalls
+    ? createBuiltInToolCallCapture({
+        runId: responseId,
+        clientToolNames: clientToolNameSet,
+      })
+    : undefined;
+  const streamBuiltInItems: OutputItem[] = [];
+  let nextStreamOutputIndex = 1;
+  if (streamBuiltInCapture) {
+    streamBuiltInCapture.onCapture((call) => {
+      if (closed) {
+        return;
+      }
+      const outputIndex = nextStreamOutputIndex++;
+      const item = createFunctionCallOutputItem({
+        id: call.itemId,
+        callId: call.callId,
+        name: call.name,
+        arguments: call.arguments,
+      });
+      writeSseEvent(res, {
+        type: "response.output_item.added",
+        output_index: outputIndex,
+        item,
+      });
+      const completedItem = createFunctionCallOutputItem({
+        id: call.itemId,
+        callId: call.callId,
+        name: call.name,
+        arguments: call.arguments,
+        status: "completed",
+      });
+      writeSseEvent(res, {
+        type: "response.output_item.done",
+        output_index: outputIndex,
+        item: completedItem,
+      });
+      streamBuiltInItems.push(completedItem);
+    });
+  }
+
   const maybeFinalize = () => {
     if (closed) {
       return;
@@ -835,6 +985,7 @@ export async function handleOpenResponsesHttpRequest(
     closed = true;
     stopWatchingDisconnect();
     unsubscribe();
+    streamBuiltInCapture?.dispose();
 
     writeSseEvent(res, {
       type: "response.output_text.done",
@@ -869,7 +1020,7 @@ export async function handleOpenResponsesHttpRequest(
       id: responseId,
       model,
       status: finalizeRequested.status,
-      output: [completedItem],
+      output: [completedItem, ...streamBuiltInItems],
       usage,
     });
 
@@ -965,6 +1116,7 @@ export async function handleOpenResponsesHttpRequest(
   stopWatchingDisconnect = watchClientDisconnect(req, res, abortController, () => {
     closed = true;
     unsubscribe();
+    streamBuiltInCapture?.dispose();
   });
 
   void (async () => {
@@ -1043,9 +1195,10 @@ export async function handleOpenResponsesHttpRequest(
           name: functionCall.name,
           arguments: functionCall.arguments,
         });
+        const clientToolOutputIndex = nextStreamOutputIndex++;
         writeSseEvent(res, {
           type: "response.output_item.added",
-          output_index: 1,
+          output_index: clientToolOutputIndex,
           item: functionCallItem,
         });
         const completedFunctionCallItem = createFunctionCallOutputItem({
@@ -1057,7 +1210,7 @@ export async function handleOpenResponsesHttpRequest(
         });
         writeSseEvent(res, {
           type: "response.output_item.done",
-          output_index: 1,
+          output_index: clientToolOutputIndex,
           item: completedFunctionCallItem,
         });
 
@@ -1065,12 +1218,13 @@ export async function handleOpenResponsesHttpRequest(
           id: responseId,
           model,
           status: "incomplete",
-          output: [completedItem, functionCallItem],
+          output: [completedItem, ...streamBuiltInItems, functionCallItem],
           usage,
         });
         closed = true;
         stopWatchingDisconnect();
         unsubscribe();
+        streamBuiltInCapture?.dispose();
         rememberResponseSession();
         writeSseEvent(res, { type: "response.completed", response: incompleteResponse });
         writeDone(res);

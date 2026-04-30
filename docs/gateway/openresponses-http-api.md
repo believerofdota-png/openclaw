@@ -121,6 +121,12 @@ Provide tools with `tools: [{ type: "function", function: { name, description?, 
 If the agent decides to call a tool, the response returns a `function_call` output item.
 You then send a follow-up request with `function_call_output` to continue the turn.
 
+### Surfacing built-in tool calls
+
+By default, built-in tools the agent uses internally (such as `bash`, `edit`, `read`, `write`, `find`, `grep`, `ls`, and bundled plugin tools) execute silently and never appear in the response output. Set `gateway.http.endpoints.responses.exposeBuiltInToolCalls = true` in `openclaw.json` to append a `function_call` output item for every built-in invocation in both the JSON and SSE responses. This is purely an audit signal: the agent still executes the tool itself, and clients are not expected to send a `function_call_output` for these items.
+
+Use this to observe what the agent actually did during a run without standing up extra tracing infrastructure.
+
 ## Images (`input_image`)
 
 Supports base64 or URL sources:
