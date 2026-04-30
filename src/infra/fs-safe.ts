@@ -51,6 +51,16 @@ export type SafeLocalReadResult = {
   stat: Stats;
 };
 
+export type SafePathKind = "missing" | "file" | "directory" | "symlink" | "other";
+
+export type SafePathStatResult = {
+  exists: boolean;
+  kind: SafePathKind;
+  size?: number;
+  realPath?: string;
+  stat?: Stats;
+};
+
 export type FsSafeTestHooks = {
   afterPreOpenLstat?: (filePath: string) => Promise<void> | void;
   beforeOpen?: (filePath: string, flags: number) => Promise<void> | void;
@@ -333,6 +343,79 @@ export async function readLocalFileSafely(params: {
     return await readOpenedFileSafely({ opened, maxBytes: params.maxBytes });
   } finally {
     await opened.handle.close().catch(() => {});
+  }
+}
+
+export async function statPathWithinRoot(params: {
+  rootDir: string;
+  relativePath: string;
+  followSymlinks?: boolean;
+  allowMissing?: boolean;
+}): Promise<SafePathStatResult> {
+  const { rootWithSep, resolved } = await resolvePathWithinRoot(params);
+  let stat: Stats;
+  try {
+    stat = params.followSymlinks === false ? await fs.lstat(resolved) : await fs.stat(resolved);
+  } catch (err) {
+    if (isNotFoundPathError(err)) {
+      if (params.allowMissing === true) {
+        return { exists: false, kind: "missing" };
+      }
+      throw new SafeOpenError("not-found", "file not found", {
+        cause: err instanceof Error ? err : undefined,
+      });
+    }
+    throw err;
+  }
+
+  const realPath = params.followSymlinks === false ? resolved : await fs.realpath(resolved);
+  if (!isPathInside(rootWithSep, realPath)) {
+    throw new SafeOpenError("outside-workspace", "file is outside workspace root");
+  }
+
+  return {
+    exists: true,
+    kind: stat.isFile()
+      ? "file"
+      : stat.isDirectory()
+        ? "directory"
+        : stat.isSymbolicLink()
+          ? "symlink"
+          : "other",
+    size: stat.size,
+    realPath,
+    stat,
+  };
+}
+
+export async function readdirWithinRoot(params: {
+  rootDir: string;
+  relativePath?: string;
+}): Promise<string[]> {
+  const resolved = await resolvePinnedPathWithinRoot({
+    rootDir: params.rootDir,
+    relativePath: params.relativePath ?? ".",
+    allowRoot: true,
+  });
+  if (process.platform === "win32") {
+    return await readdirWithinRootLegacy(resolved);
+  }
+  try {
+    const stdout = await runPinnedPathHelper({
+      operation: "readdir",
+      rootPath: resolved.rootReal,
+      relativePath: resolved.relativePosix,
+    });
+    const entries: unknown = JSON.parse(stdout);
+    if (!Array.isArray(entries) || entries.some((entry) => typeof entry !== "string")) {
+      throw new SafeOpenError("invalid-path", "invalid directory listing result");
+    }
+    return entries;
+  } catch (error) {
+    if (isPinnedPathHelperSpawnError(error)) {
+      return await readdirWithinRootLegacy(resolved);
+    }
+    throw normalizePinnedPathError(error);
   }
 }
 
@@ -686,6 +769,44 @@ export async function removePathWithinRoot(params: {
   }
 }
 
+export async function renamePathWithinRoot(params: {
+  rootDir: string;
+  fromRelativePath: string;
+  toRelativePath: string;
+  overwrite?: boolean;
+}): Promise<void> {
+  const from = await resolvePinnedPathWithinRoot({
+    rootDir: params.rootDir,
+    relativePath: params.fromRelativePath,
+  });
+  const to = await resolvePinnedPathWithinRoot({
+    rootDir: params.rootDir,
+    relativePath: params.toRelativePath,
+  });
+  if (from.rootReal !== to.rootReal) {
+    throw new SafeOpenError("outside-workspace", "rename roots do not match");
+  }
+  if (process.platform === "win32") {
+    await renamePathWithinRootLegacy({ from, to, overwrite: params.overwrite });
+    return;
+  }
+  try {
+    await runPinnedPathHelper({
+      operation: "rename",
+      rootPath: from.rootReal,
+      relativePath: from.relativePosix,
+      toRelativePath: to.relativePosix,
+      overwrite: params.overwrite,
+    });
+  } catch (error) {
+    if (isPinnedPathHelperSpawnError(error)) {
+      await renamePathWithinRootLegacy({ from, to, overwrite: params.overwrite });
+      return;
+    }
+    throw normalizePinnedPathError(error);
+  }
+}
+
 export async function mkdirPathWithinRoot(params: {
   rootDir: string;
   relativePath: string;
@@ -1019,6 +1140,29 @@ function normalizePinnedPathError(error: unknown): Error {
 
 async function removePathWithinRootLegacy(resolved: { resolved: string }): Promise<void> {
   await fs.rm(resolved.resolved);
+}
+
+async function readdirWithinRootLegacy(resolved: { resolved: string }): Promise<string[]> {
+  return (await fs.readdir(resolved.resolved)).toSorted();
+}
+
+async function renamePathWithinRootLegacy(params: {
+  from: { resolved: string };
+  to: { resolved: string };
+  overwrite?: boolean;
+}): Promise<void> {
+  if (params.overwrite !== true) {
+    try {
+      await fs.lstat(params.to.resolved);
+      throw new SafeOpenError("invalid-path", "destination already exists");
+    } catch (err) {
+      if (!isNotFoundPathError(err)) {
+        throw err;
+      }
+    }
+  }
+  await fs.mkdir(path.dirname(params.to.resolved), { recursive: true });
+  await fs.rename(params.from.resolved, params.to.resolved);
 }
 
 async function mkdirPathWithinRootLegacy(resolved: { resolved: string }): Promise<void> {
