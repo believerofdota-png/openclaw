@@ -1414,4 +1414,73 @@ describe("OpenResponses HTTP API (e2e)", () => {
       await writeGatewayConfig({});
     }
   });
+
+  it("does not duplicate the audit function_call when the tool name matches a caller-provided client tool", async () => {
+    await writeGatewayConfig({
+      gateway: {
+        http: {
+          endpoints: {
+            responses: { enabled: true, exposeBuiltInToolCalls: true },
+          },
+        },
+      },
+    });
+    const port = await getFreePort();
+    const server = await startServer(port, { openResponsesEnabled: true });
+    try {
+      agentCommand.mockClear();
+      agentCommand.mockImplementationOnce((async (opts: unknown) => {
+        const runId = (opts as { runId?: string } | undefined)?.runId;
+        if (runId) {
+          // Agent fires a `tool/start` event for the caller-registered
+          // `get_weather` client tool. Audit capture must skip it so the
+          // same call does not appear as both an audit item AND a delegate
+          // function_call.
+          emitAgentEvent({
+            runId,
+            stream: "tool",
+            data: {
+              phase: "start",
+              name: "get_weather",
+              toolCallId: "tc_dupe",
+              args: { city: "Taipei" },
+            },
+          });
+        }
+        return {
+          payloads: [{ text: "Let me check that." }],
+          meta: {
+            stopReason: "tool_calls",
+            pendingToolCalls: [
+              {
+                id: "call_delegate",
+                name: "get_weather",
+                arguments: '{"city":"Taipei"}',
+              },
+            ],
+          },
+        };
+      }) as never);
+
+      const res = await postResponses(port, {
+        model: "openclaw",
+        input: "check the weather",
+        tools: WEATHER_TOOL,
+      });
+      expect(res.status).toBe(200);
+      const body = (await res.json()) as {
+        status?: string;
+        output?: Array<Record<string, unknown>>;
+      };
+      expect(body.status).toBe("incomplete");
+      // Only the delegate function_call is emitted; the audit capture is skipped.
+      expect((body.output ?? []).map((item) => item.type)).toEqual(["message", "function_call"]);
+      const delegate = body.output?.[1];
+      expect(delegate?.name).toBe("get_weather");
+      expect(delegate?.call_id).toBe("call_delegate");
+    } finally {
+      await server.close({ reason: "expose builtin tools dedupe test done" });
+      await writeGatewayConfig({});
+    }
+  });
 });

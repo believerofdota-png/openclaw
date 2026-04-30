@@ -275,9 +275,13 @@ function extractClientTools(body: CreateResponseBody): ClientToolDefinition[] {
 }
 
 type CapturedBuiltInToolCall = {
+  /** Stable response-output item id, formatted as `call_<uuid>`. */
   itemId: string;
+  /** Original tool call id from the agent event (mirrored as `call_id`). */
   callId: string;
+  /** Tool name (e.g. `bash`, `read`, `grep`). */
   name: string;
+  /** JSON-stringified arguments object, or `"{}"` when args are missing. */
   arguments: string;
 };
 
@@ -295,13 +299,25 @@ function stringifyToolArgs(args: unknown): string {
   }
 }
 
-// Returns a capture record when `evt` is a built-in tool's `phase: "start"`
-// event for this run that is not shadowed by a caller-provided client tool;
-// otherwise null. Pure: subscription/dispatch is the caller's job.
+/**
+ * Returns a capture record when `evt` represents the *start* of a built-in
+ * (gateway-executed) tool invocation worth surfacing on the `/v1/responses`
+ * output, otherwise `null`. Pure: subscription/dispatch is the caller's job.
+ *
+ * Returns `null` for any event that should NOT be captured:
+ *  - events from a different run,
+ *  - non-`tool` streams or non-`start` phases,
+ *  - events whose tool name matches a caller-provided client tool — those go
+ *    through the existing `pendingToolCalls` delegate path, so the same call
+ *    must never appear as both an audit item and a delegate item,
+ *  - events with a missing/empty tool name or `toolCallId` (call_id stability
+ *    matters for clients correlating audit items, so synthesizing one is
+ *    worse than dropping the event).
+ */
 function tryCaptureBuiltInToolCall(params: {
   evt: { runId: string; stream: string; data?: Record<string, unknown> };
   runId: string;
-  clientToolNames: Set<string>;
+  clientToolNames: ReadonlySet<string>;
 }): CapturedBuiltInToolCall | null {
   const { evt, runId, clientToolNames } = params;
   if (evt.runId !== runId || evt.stream !== "tool" || evt.data?.phase !== "start") {
@@ -312,10 +328,10 @@ function tryCaptureBuiltInToolCall(params: {
     return null;
   }
   const rawToolCallId = evt.data.toolCallId;
-  const toolCallId =
-    typeof rawToolCallId === "string" && rawToolCallId.trim().length > 0
-      ? rawToolCallId
-      : `builtin_${randomUUID()}`;
+  const toolCallId = typeof rawToolCallId === "string" ? rawToolCallId.trim() : "";
+  if (!toolCallId) {
+    return null;
+  }
   return {
     itemId: `call_${randomUUID()}`,
     callId: toolCallId,
@@ -920,6 +936,7 @@ export async function handleOpenResponsesHttpRequest(
         callId: call.callId,
         name: call.name,
         arguments: call.arguments,
+        status: "in_progress",
       }),
     });
     const completedItem = createFunctionCallOutputItem({
