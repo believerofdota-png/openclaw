@@ -19806,18 +19806,30 @@ export const GENERATED_BASE_CONFIG_SCHEMA: BaseConfigSchemaResponse = {
                 properties: {
                   enabled: {
                     type: "boolean",
+                    title: "Enable TTS Auto Emotion",
+                    description:
+                      "Enables conservative automatic emotion selection from the synthesized text.",
                   },
                   fallback: {
                     type: "string",
+                    title: "TTS Auto Emotion Fallback",
+                    description:
+                      "Abstract emotion to use when no heuristic matches or the selected emotion is not allowed.",
                   },
                   allowed: {
                     type: "array",
                     items: {
                       type: "string",
                     },
+                    title: "TTS Auto Emotion Allowlist",
+                    description:
+                      "Optional allowlist of abstract emotion ids automatic selection may emit, such as happy, calm, neutral, sad, surprised, or angry.",
                   },
                 },
                 additionalProperties: false,
+                title: "TTS Auto Emotion",
+                description:
+                  "Conservative automatic emotion selection for TTS. When enabled, OpenClaw infers an abstract emotion from spoken text and maps it to provider-specific speech controls unless provider config, persona provider bindings, or request overrides already set emotion/style/instructions/prosody.",
               },
               providers: {
                 type: "object",
@@ -28494,6 +28506,26 @@ export const GENERATED_BASE_CONFIG_SCHEMA: BaseConfigSchemaResponse = {
       label: "TTS Persona Provider Bindings",
       help: "Provider-specific TTS persona bindings keyed by speech provider id. These merge over messages.tts.providers for the active persona.",
       tags: ["media"],
+    },
+    "messages.tts.autoEmotion": {
+      label: "TTS Auto Emotion",
+      help: "Conservative automatic emotion selection for TTS. When enabled, OpenClaw infers an abstract emotion from spoken text and maps it to provider-specific speech controls unless provider config, persona provider bindings, or request overrides already set emotion/style/instructions/prosody.",
+      tags: ["media"],
+    },
+    "messages.tts.autoEmotion.enabled": {
+      label: "Enable TTS Auto Emotion",
+      help: "Enables conservative automatic emotion selection from the synthesized text.",
+      tags: ["media"],
+    },
+    "messages.tts.autoEmotion.fallback": {
+      label: "TTS Auto Emotion Fallback",
+      help: "Abstract emotion to use when no heuristic matches or the selected emotion is not allowed.",
+      tags: ["reliability", "media"],
+    },
+    "messages.tts.autoEmotion.allowed": {
+      label: "TTS Auto Emotion Allowlist",
+      help: "Optional allowlist of abstract emotion ids automatic selection may emit, such as happy, calm, neutral, sad, surprised, or angry.",
+      tags: ["access", "media"],
     },
     "messages.tts.providers": {
       label: "TTS Provider Settings",
