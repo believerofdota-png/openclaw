@@ -427,6 +427,33 @@ describe("createFeishuReplyDispatcher streaming behavior", () => {
     );
   });
 
+  it("serializes media-only segment payloads behind in-flight partial flushes", async () => {
+    setupSegmentStreamingConfig();
+    const firstSegmentSent = createDeferred();
+    sendMessageFeishuMock.mockImplementationOnce(async () => firstSegmentSent.promise);
+    const { result, options } = createDispatcherHarness();
+
+    await options.onReplyStart?.();
+    result.replyOptions.onPartialReply?.({ text: "First segment." });
+    const toolStartFlush = result.replyOptions.onToolStart?.();
+    const mediaDelivery = options.deliver(
+      { mediaUrl: "https://example.com/a.png" },
+      { kind: "final" },
+    );
+    await vi.waitFor(() => expect(sendMessageFeishuMock).toHaveBeenCalledTimes(1));
+
+    expect(sendMediaFeishuMock).not.toHaveBeenCalled();
+
+    firstSegmentSent.resolve();
+    await toolStartFlush;
+    await mediaDelivery;
+
+    expect(sendMediaFeishuMock).toHaveBeenCalledTimes(1);
+    expect(sendMediaFeishuMock).toHaveBeenCalledWith(
+      expect.objectContaining({ mediaUrl: "https://example.com/a.png" }),
+    );
+  });
+
   it("skips later final payloads already delivered by segment partial flushes", async () => {
     setupSegmentStreamingConfig();
     const { result, options } = createDispatcherHarness();

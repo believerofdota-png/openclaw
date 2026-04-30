@@ -569,6 +569,11 @@ export function createFeishuReplyDispatcher(params: CreateFeishuReplyDispatcherP
       await sendTextSegment(text, infoKind);
     });
 
+  const sendMediaRepliesInOrder = (payload: ReplyPayload) =>
+    enqueueSegmentDelivery(async () => {
+      await sendMediaReplies(payload);
+    });
+
   const flushSegmentNow = async (reason: string, nextText?: string): Promise<boolean> => {
     if (!segmentStreamingEnabled && reason !== "final" && reason !== "block") {
       return false;
@@ -651,7 +656,7 @@ export function createFeishuReplyDispatcher(params: CreateFeishuReplyDispatcherP
               await sendTextSegmentInOrder(text, "tool");
             }
             if (hasMedia) {
-              await sendMediaReplies(payload);
+              await sendMediaRepliesInOrder(payload);
             }
             return;
           }
@@ -661,7 +666,7 @@ export function createFeishuReplyDispatcher(params: CreateFeishuReplyDispatcherP
           }
 
           if (hasMedia) {
-            await sendMediaReplies(payload);
+            await sendMediaRepliesInOrder(payload);
           }
           return;
         }
