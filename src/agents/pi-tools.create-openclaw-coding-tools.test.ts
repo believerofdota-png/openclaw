@@ -126,6 +126,15 @@ describe("createOpenClawCodingTools", () => {
     expect(names.has("nodes")).toBe(false);
   });
 
+  it("does not materialize unrelated core tools when runtime toolsAllow only names plugin memory tools", () => {
+    const tools = createOpenClawCodingTools({
+      config: { plugins: { enabled: false } },
+      runtimeToolsAllow: ["memory_recall", "memory_search", "memory_get"],
+    });
+
+    expect(tools.map((tool) => tool.name)).toEqual([]);
+  });
+
   it("resolves isolated cron runtime toolsAllow after the cron owner-only grant", () => {
     const withoutGrant = applyRuntimeToolsAllow(
       createOpenClawCodingTools({

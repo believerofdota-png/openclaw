@@ -112,6 +112,7 @@ export function resolvePluginTools(params: {
   context: OpenClawPluginToolContext;
   existingToolNames?: Set<string>;
   toolAllowlist?: string[];
+  runtimeToolAllowlist?: string[];
   suppressNameConflicts?: boolean;
   allowGatewaySubagentBinding?: boolean;
   env?: NodeJS.ProcessEnv;
@@ -146,10 +147,18 @@ export function resolvePluginTools(params: {
   const existing = params.existingToolNames ?? new Set<string>();
   const existingNormalized = new Set(Array.from(existing, (tool) => normalizeToolName(tool)));
   const allowlist = normalizeAllowlist(params.toolAllowlist);
+  const runtimeAllowlist = normalizeAllowlist(params.runtimeToolAllowlist);
   const blockedPlugins = new Set<string>();
 
   for (const entry of registry.tools) {
     if (blockedPlugins.has(entry.pluginId)) {
+      continue;
+    }
+    if (
+      runtimeAllowlist.size > 0 &&
+      entry.names.length > 0 &&
+      !entry.names.some((name) => runtimeAllowlist.has(normalizeToolName(name)))
+    ) {
       continue;
     }
     const pluginIdKey = normalizeToolName(entry.pluginId);
@@ -183,15 +192,21 @@ export function resolvePluginTools(params: {
       continue;
     }
     const listRaw: unknown[] = Array.isArray(resolved) ? resolved : [resolved];
+    const runtimeFilteredList =
+      runtimeAllowlist.size === 0
+        ? listRaw
+        : listRaw.filter((tool) =>
+            runtimeAllowlist.has(normalizeToolName(readPluginToolName(tool))),
+          );
     const list = entry.optional
-      ? listRaw.filter((tool) =>
+      ? runtimeFilteredList.filter((tool) =>
           isOptionalToolAllowed({
             toolName: readPluginToolName(tool),
             pluginId: entry.pluginId,
             allowlist,
           }),
         )
-      : listRaw;
+      : runtimeFilteredList;
     if (list.length === 0) {
       continue;
     }

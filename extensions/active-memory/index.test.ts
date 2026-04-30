@@ -185,19 +185,19 @@ describe("active-memory plugin", () => {
 
   it("registers a before_prompt_build hook", () => {
     expect(api.on).toHaveBeenCalledWith("before_prompt_build", expect.any(Function), {
-      timeoutMs: 45_000,
+      timeoutMs: 15_050,
     });
-    expect(hookOptions.before_prompt_build?.timeoutMs).toBe(45_000);
+    expect(hookOptions.before_prompt_build?.timeoutMs).toBe(15_050);
   });
 
-  it("registers before_prompt_build with the configured recall timeout plus setup grace", () => {
+  it("registers before_prompt_build with the configured recall timeout plus partial readback grace", () => {
     api.pluginConfig = {
       agents: ["main"],
       timeoutMs: 90_000,
     };
     plugin.register(api as unknown as OpenClawPluginApi);
 
-    expect(hookOptions.before_prompt_build?.timeoutMs).toBe(120_000);
+    expect(hookOptions.before_prompt_build?.timeoutMs).toBe(90_050);
   });
 
   it("runs recall without recording shared auth-profile failures", async () => {
@@ -1603,7 +1603,7 @@ describe("active-memory plugin", () => {
     __testing.setMinimumTimeoutMsForTests(1);
     api.pluginConfig = {
       agents: ["main"],
-      timeoutMs: 20,
+      timeoutMs: 100,
       maxSummaryChars: 40,
       persistTranscripts: true,
       logging: true,
@@ -2170,7 +2170,7 @@ describe("active-memory plugin", () => {
     ).toBe(true);
   });
 
-  it("does not spend the model timeout budget on active-memory subagent setup", async () => {
+  it("does not extend the blocking deadline for active-memory subagent setup", async () => {
     const CONFIGURED_TIMEOUT_MS = 10;
     __testing.setMinimumTimeoutMsForTests(1);
     __testing.setSetupGraceTimeoutMsForTests(100);
@@ -2195,12 +2195,12 @@ describe("active-memory plugin", () => {
       },
     );
 
-    expect(result?.prependContext).toContain("remember the ramen place");
+    expect(result).toBeUndefined();
     expect(runEmbeddedPiAgent.mock.calls.at(-1)?.[0]?.timeoutMs).toBe(CONFIGURED_TIMEOUT_MS);
     const infoLines = vi
       .mocked(api.logger.info)
       .mock.calls.map((call: unknown[]) => String(call[0]));
-    expect(infoLines.some((line: string) => line.includes("status=timeout"))).toBe(false);
+    expect(infoLines.some((line: string) => line.includes("status=timeout"))).toBe(true);
   });
 
   it("returns timeout within a hard deadline even when the subagent never checks the abort signal", async () => {

@@ -35,7 +35,6 @@ const DEFAULT_CACHE_TTL_MS = 15_000;
 const DEFAULT_MAX_CACHE_ENTRIES = 1000;
 const CACHE_SWEEP_INTERVAL_MS = 1000;
 const DEFAULT_MIN_TIMEOUT_MS = 250;
-const DEFAULT_SETUP_GRACE_TIMEOUT_MS = 30_000;
 const DEFAULT_QUERY_MODE = "recent" as const;
 const DEFAULT_QMD_SEARCH_MODE = "search" as const;
 const DEFAULT_TRANSCRIPT_DIR = "active-memory";
@@ -223,7 +222,6 @@ type AsyncLock = <T>(task: () => Promise<T>) => Promise<T>;
 const toggleStoreLocks = new Map<string, AsyncLock>();
 let lastActiveRecallCacheSweepAt = 0;
 let minimumTimeoutMs = DEFAULT_MIN_TIMEOUT_MS;
-let setupGraceTimeoutMs = DEFAULT_SETUP_GRACE_TIMEOUT_MS;
 
 function createAsyncLock(): AsyncLock {
   let lock: Promise<void> = Promise.resolve();
@@ -2279,7 +2277,7 @@ async function maybeResolveActiveRecall(params: {
   const controller = new AbortController();
   const TIMEOUT_SENTINEL = Symbol("timeout");
   let sessionFile: string | undefined;
-  const watchdogTimeoutMs = params.config.timeoutMs + setupGraceTimeoutMs;
+  const watchdogTimeoutMs = params.config.timeoutMs;
   const timeoutId = setTimeout(() => {
     controller.abort(new Error(`active-memory timeout after ${watchdogTimeoutMs}ms`));
   }, watchdogTimeoutMs);
@@ -2534,7 +2532,7 @@ export default definePluginEntry({
       },
     });
 
-    const beforePromptBuildTimeoutMs = config.timeoutMs + setupGraceTimeoutMs;
+    const beforePromptBuildTimeoutMs = config.timeoutMs + TIMEOUT_PARTIAL_DATA_GRACE_MS;
     api.on(
       "before_prompt_build",
       async (event, ctx) => {
@@ -2662,13 +2660,12 @@ export const __testing = {
     timeoutCircuitBreaker.clear();
     lastActiveRecallCacheSweepAt = 0;
     minimumTimeoutMs = DEFAULT_MIN_TIMEOUT_MS;
-    setupGraceTimeoutMs = DEFAULT_SETUP_GRACE_TIMEOUT_MS;
   },
   setMinimumTimeoutMsForTests(value: number) {
     minimumTimeoutMs = value;
   },
   setSetupGraceTimeoutMsForTests(value: number) {
-    setupGraceTimeoutMs = Math.max(0, Math.floor(value));
+    void value;
   },
   setCachedResult,
   getCircuitBreakerEntry(key: string) {

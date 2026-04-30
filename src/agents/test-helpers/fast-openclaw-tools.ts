@@ -47,7 +47,14 @@ const coreTools = [
 ];
 
 vi.mock("../openclaw-tools.js", () => ({
-  createOpenClawTools: () => coreTools.map((tool) => Object.assign({}, tool)),
+  createOpenClawTools: (options?: { runtimeToolsAllow?: string[] }) => {
+    const allow = new Set(
+      (options?.runtimeToolsAllow ?? []).map((name) => name.trim().toLowerCase()),
+    );
+    return coreTools
+      .filter((tool) => allow.size === 0 || allow.has(tool.name.toLowerCase()))
+      .map((tool) => Object.assign({}, tool));
+  },
   __testing: {
     setDepsForTest: () => {},
   },

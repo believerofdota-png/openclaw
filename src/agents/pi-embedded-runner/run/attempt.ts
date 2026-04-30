@@ -775,6 +775,7 @@ export async function runEmbeddedAttempt(
                 params.requireExplicitMessageTarget ?? isSubagentSessionKey(params.sessionKey),
               disableMessageTool: params.disableMessageTool,
               forceMessageTool: params.forceMessageTool,
+              runtimeToolsAllow: params.toolsAllow,
               onYield: (message) => {
                 yieldDetected = true;
                 yieldMessage = message;

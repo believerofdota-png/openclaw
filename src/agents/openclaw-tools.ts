@@ -14,6 +14,7 @@ import {
 import type { SandboxFsBridge } from "./sandbox/fs-bridge.js";
 import type { SpawnedToolContext } from "./spawned-context.js";
 import type { ToolFsPolicy } from "./tool-fs-policy.js";
+import { normalizeToolName } from "./tool-policy.js";
 import { createAgentsListTool } from "./tools/agents-list-tool.js";
 import { createCanvasTool } from "./tools/canvas-tool.js";
 import type { AnyAgentTool } from "./tools/common.js";
@@ -49,6 +50,15 @@ const defaultOpenClawToolsDeps: OpenClawToolsDeps = {
 };
 
 let openClawToolsDeps: OpenClawToolsDeps = defaultOpenClawToolsDeps;
+
+function normalizeRuntimeToolsAllow(names?: readonly string[]): Set<string> | undefined {
+  const normalized = new Set((names ?? []).map((name) => normalizeToolName(name)).filter(Boolean));
+  return normalized.size > 0 ? normalized : undefined;
+}
+
+function isRuntimeToolAllowed(allowlist: Set<string> | undefined, name: string): boolean {
+  return !allowlist || allowlist.has(normalizeToolName(name));
+}
 
 export function createOpenClawTools(
   options?: {
@@ -97,6 +107,8 @@ export function createOpenClawTools(
     disableMessageTool?: boolean;
     /** If true, skip plugin tool resolution and return only shipped core tools. */
     disablePluginTools?: boolean;
+    /** Internal optimization hint: construct only tools that can survive runtime toolsAllow. */
+    runtimeToolsAllow?: string[];
     /** Trusted sender id from inbound context (not tool args). */
     requesterSenderId?: string | null;
     /** Whether the requesting sender is an owner. */
@@ -116,6 +128,7 @@ export function createOpenClawTools(
     allowGatewaySubagentBinding?: boolean;
   } & SpawnedToolContext,
 ): AnyAgentTool[] {
+  const runtimeToolsAllow = normalizeRuntimeToolsAllow(options?.runtimeToolsAllow);
   const resolvedConfig = options?.config ?? openClawToolsDeps.config;
   const { sessionAgentId } = resolveSessionAgentIds({
     sessionKey: options?.agentSessionKey,
@@ -138,99 +151,120 @@ export function createOpenClawTools(
     accountId: options?.agentAccountId,
     threadId: options?.agentThreadId,
   });
-  const runtimeWebTools = getActiveRuntimeWebToolsMetadata();
+  const runtimeWebTools =
+    isRuntimeToolAllowed(runtimeToolsAllow, "web_search") ||
+    isRuntimeToolAllowed(runtimeToolsAllow, "web_fetch")
+      ? getActiveRuntimeWebToolsMetadata()
+      : undefined;
   const sandbox =
     options?.sandboxRoot && options?.sandboxFsBridge
       ? { root: options.sandboxRoot, bridge: options.sandboxFsBridge }
       : undefined;
-  const imageTool = options?.agentDir?.trim()
-    ? createImageTool({
+  const imageTool =
+    options?.agentDir?.trim() && isRuntimeToolAllowed(runtimeToolsAllow, "image")
+      ? createImageTool({
+          config: options?.config,
+          agentDir: options.agentDir,
+          workspaceDir,
+          sandbox,
+          fsPolicy: options?.fsPolicy,
+          modelHasVision: options?.modelHasVision,
+        })
+      : null;
+  const imageGenerateTool = isRuntimeToolAllowed(runtimeToolsAllow, "image_generate")
+    ? createImageGenerateTool({
         config: options?.config,
-        agentDir: options.agentDir,
-        workspaceDir,
-        sandbox,
-        fsPolicy: options?.fsPolicy,
-        modelHasVision: options?.modelHasVision,
-      })
-    : null;
-  const imageGenerateTool = createImageGenerateTool({
-    config: options?.config,
-    agentDir: options?.agentDir,
-    workspaceDir,
-    sandbox,
-    fsPolicy: options?.fsPolicy,
-  });
-  const videoGenerateTool = createVideoGenerateTool({
-    config: options?.config,
-    agentDir: options?.agentDir,
-    agentSessionKey: options?.agentSessionKey,
-    requesterOrigin: deliveryContext ?? undefined,
-    workspaceDir,
-    sandbox,
-    fsPolicy: options?.fsPolicy,
-  });
-  const musicGenerateTool = createMusicGenerateTool({
-    config: options?.config,
-    agentDir: options?.agentDir,
-    agentSessionKey: options?.agentSessionKey,
-    requesterOrigin: deliveryContext ?? undefined,
-    workspaceDir,
-    sandbox,
-    fsPolicy: options?.fsPolicy,
-  });
-  const pdfTool = options?.agentDir?.trim()
-    ? createPdfTool({
-        config: options?.config,
-        agentDir: options.agentDir,
+        agentDir: options?.agentDir,
         workspaceDir,
         sandbox,
         fsPolicy: options?.fsPolicy,
       })
     : null;
-  const webSearchTool = createWebSearchTool({
-    config: options?.config,
-    sandboxed: options?.sandboxed,
-    runtimeWebSearch: runtimeWebTools?.search,
-  });
-  const webFetchTool = createWebFetchTool({
-    config: options?.config,
-    sandboxed: options?.sandboxed,
-    runtimeWebFetch: runtimeWebTools?.fetch,
-  });
-  const messageTool = options?.disableMessageTool
-    ? null
-    : createMessageTool({
-        agentAccountId: options?.agentAccountId,
+  const videoGenerateTool = isRuntimeToolAllowed(runtimeToolsAllow, "video_generate")
+    ? createVideoGenerateTool({
+        config: options?.config,
+        agentDir: options?.agentDir,
         agentSessionKey: options?.agentSessionKey,
-        sessionId: options?.sessionId,
+        requesterOrigin: deliveryContext ?? undefined,
+        workspaceDir,
+        sandbox,
+        fsPolicy: options?.fsPolicy,
+      })
+    : null;
+  const musicGenerateTool = isRuntimeToolAllowed(runtimeToolsAllow, "music_generate")
+    ? createMusicGenerateTool({
         config: options?.config,
-        currentChannelId: options?.currentChannelId,
-        currentChannelProvider: options?.agentChannel,
-        currentThreadTs: options?.currentThreadTs,
-        currentMessageId: options?.currentMessageId,
-        replyToMode: options?.replyToMode,
-        hasRepliedRef: options?.hasRepliedRef,
-        sandboxRoot: options?.sandboxRoot,
-        requireExplicitTarget: options?.requireExplicitMessageTarget,
-        requesterSenderId: options?.requesterSenderId ?? undefined,
-        senderIsOwner: options?.senderIsOwner,
-      });
-  const nodesToolBase = createNodesTool({
-    agentSessionKey: options?.agentSessionKey,
-    agentChannel: options?.agentChannel,
-    agentAccountId: options?.agentAccountId,
-    currentChannelId: options?.currentChannelId,
-    currentThreadTs: options?.currentThreadTs,
-    config: options?.config,
-    modelHasVision: options?.modelHasVision,
-    allowMediaInvokeCommands: options?.allowMediaInvokeCommands,
-  });
-  const nodesTool = applyNodesToolWorkspaceGuard(nodesToolBase, {
-    fsPolicy: options?.fsPolicy,
-    sandboxContainerWorkdir: options?.sandboxContainerWorkdir,
-    sandboxRoot: options?.sandboxRoot,
-    workspaceDir,
-  });
+        agentDir: options?.agentDir,
+        agentSessionKey: options?.agentSessionKey,
+        requesterOrigin: deliveryContext ?? undefined,
+        workspaceDir,
+        sandbox,
+        fsPolicy: options?.fsPolicy,
+      })
+    : null;
+  const pdfTool =
+    options?.agentDir?.trim() && isRuntimeToolAllowed(runtimeToolsAllow, "pdf")
+      ? createPdfTool({
+          config: options?.config,
+          agentDir: options.agentDir,
+          workspaceDir,
+          sandbox,
+          fsPolicy: options?.fsPolicy,
+        })
+      : null;
+  const webSearchTool = isRuntimeToolAllowed(runtimeToolsAllow, "web_search")
+    ? createWebSearchTool({
+        config: options?.config,
+        sandboxed: options?.sandboxed,
+        runtimeWebSearch: runtimeWebTools?.search,
+      })
+    : null;
+  const webFetchTool = isRuntimeToolAllowed(runtimeToolsAllow, "web_fetch")
+    ? createWebFetchTool({
+        config: options?.config,
+        sandboxed: options?.sandboxed,
+        runtimeWebFetch: runtimeWebTools?.fetch,
+      })
+    : null;
+  const messageTool =
+    options?.disableMessageTool || !isRuntimeToolAllowed(runtimeToolsAllow, "message")
+      ? null
+      : createMessageTool({
+          agentAccountId: options?.agentAccountId,
+          agentSessionKey: options?.agentSessionKey,
+          sessionId: options?.sessionId,
+          config: options?.config,
+          currentChannelId: options?.currentChannelId,
+          currentChannelProvider: options?.agentChannel,
+          currentThreadTs: options?.currentThreadTs,
+          currentMessageId: options?.currentMessageId,
+          replyToMode: options?.replyToMode,
+          hasRepliedRef: options?.hasRepliedRef,
+          sandboxRoot: options?.sandboxRoot,
+          requireExplicitTarget: options?.requireExplicitMessageTarget,
+          requesterSenderId: options?.requesterSenderId ?? undefined,
+          senderIsOwner: options?.senderIsOwner,
+        });
+  const nodesTool = isRuntimeToolAllowed(runtimeToolsAllow, "nodes")
+    ? applyNodesToolWorkspaceGuard(
+        createNodesTool({
+          agentSessionKey: options?.agentSessionKey,
+          agentChannel: options?.agentChannel,
+          agentAccountId: options?.agentAccountId,
+          currentChannelId: options?.currentChannelId,
+          currentThreadTs: options?.currentThreadTs,
+          config: options?.config,
+          modelHasVision: options?.modelHasVision,
+          allowMediaInvokeCommands: options?.allowMediaInvokeCommands,
+        }),
+        {
+          fsPolicy: options?.fsPolicy,
+          sandboxContainerWorkdir: options?.sandboxContainerWorkdir,
+          sandboxRoot: options?.sandboxRoot,
+          workspaceDir,
+        },
+      )
+    : null;
   const embedded = isEmbeddedMode();
   const effectiveCallGateway = embedded
     ? createEmbeddedCallGateway()
@@ -238,101 +272,133 @@ export function createOpenClawTools(
   const tools: AnyAgentTool[] = [
     ...(embedded
       ? []
-      : [
-          createCanvasTool({ config: options?.config }),
+      : collectPresentOpenClawTools([
+          isRuntimeToolAllowed(runtimeToolsAllow, "canvas")
+            ? createCanvasTool({ config: options?.config })
+            : null,
           nodesTool,
-          createCronTool({
-            agentSessionKey: options?.agentSessionKey,
-            currentDeliveryContext: {
-              channel: options?.agentChannel,
-              to: options?.currentChannelId ?? options?.agentTo,
-              accountId: options?.agentAccountId,
-              threadId: options?.currentThreadTs ?? options?.agentThreadId,
-            },
-            ...(options?.cronSelfRemoveOnlyJobId
-              ? { selfRemoveOnlyJobId: options.cronSelfRemoveOnlyJobId }
-              : {}),
-          }),
-        ]),
+          isRuntimeToolAllowed(runtimeToolsAllow, "cron")
+            ? createCronTool({
+                agentSessionKey: options?.agentSessionKey,
+                currentDeliveryContext: {
+                  channel: options?.agentChannel,
+                  to: options?.currentChannelId ?? options?.agentTo,
+                  accountId: options?.agentAccountId,
+                  threadId: options?.currentThreadTs ?? options?.agentThreadId,
+                },
+                ...(options?.cronSelfRemoveOnlyJobId
+                  ? { selfRemoveOnlyJobId: options.cronSelfRemoveOnlyJobId }
+                  : {}),
+              })
+            : null,
+        ])),
     ...(!embedded && messageTool ? [messageTool] : []),
-    createTtsTool({
-      agentChannel: options?.agentChannel,
-      config: resolvedConfig,
-      agentId: sessionAgentId,
-      agentAccountId: options?.agentAccountId,
-    }),
+    ...collectPresentOpenClawTools([
+      isRuntimeToolAllowed(runtimeToolsAllow, "tts")
+        ? createTtsTool({
+            agentChannel: options?.agentChannel,
+            config: resolvedConfig,
+            agentId: sessionAgentId,
+            agentAccountId: options?.agentAccountId,
+          })
+        : null,
+    ]),
     ...collectPresentOpenClawTools([imageGenerateTool, musicGenerateTool, videoGenerateTool]),
     ...(embedded
       ? []
-      : [
-          createGatewayTool({
+      : collectPresentOpenClawTools([
+          isRuntimeToolAllowed(runtimeToolsAllow, "gateway")
+            ? createGatewayTool({
+                agentSessionKey: options?.agentSessionKey,
+                config: options?.config,
+              })
+            : null,
+        ])),
+    ...collectPresentOpenClawTools([
+      isRuntimeToolAllowed(runtimeToolsAllow, "agents_list")
+        ? createAgentsListTool({
             agentSessionKey: options?.agentSessionKey,
-            config: options?.config,
-          }),
-        ]),
-    createAgentsListTool({
-      agentSessionKey: options?.agentSessionKey,
-      requesterAgentIdOverride: options?.requesterAgentIdOverride,
-    }),
+            requesterAgentIdOverride: options?.requesterAgentIdOverride,
+          })
+        : null,
+    ]),
     ...(isUpdatePlanToolEnabledForOpenClawTools({
       config: resolvedConfig,
       agentSessionKey: options?.agentSessionKey,
       agentId: options?.requesterAgentIdOverride,
       modelProvider: options?.modelProvider,
       modelId: options?.modelId,
-    })
+    }) && isRuntimeToolAllowed(runtimeToolsAllow, "update_plan")
       ? [createUpdatePlanTool()]
       : []),
-    createSessionsListTool({
-      agentSessionKey: options?.agentSessionKey,
-      sandboxed: options?.sandboxed,
-      config: resolvedConfig,
-      callGateway: effectiveCallGateway,
-    }),
-    createSessionsHistoryTool({
-      agentSessionKey: options?.agentSessionKey,
-      sandboxed: options?.sandboxed,
-      config: resolvedConfig,
-      callGateway: effectiveCallGateway,
-    }),
+    ...collectPresentOpenClawTools([
+      isRuntimeToolAllowed(runtimeToolsAllow, "sessions_list")
+        ? createSessionsListTool({
+            agentSessionKey: options?.agentSessionKey,
+            sandboxed: options?.sandboxed,
+            config: resolvedConfig,
+            callGateway: effectiveCallGateway,
+          })
+        : null,
+      isRuntimeToolAllowed(runtimeToolsAllow, "sessions_history")
+        ? createSessionsHistoryTool({
+            agentSessionKey: options?.agentSessionKey,
+            sandboxed: options?.sandboxed,
+            config: resolvedConfig,
+            callGateway: effectiveCallGateway,
+          })
+        : null,
+    ]),
     ...(embedded
       ? []
-      : [
-          createSessionsSendTool({
+      : collectPresentOpenClawTools([
+          isRuntimeToolAllowed(runtimeToolsAllow, "sessions_send")
+            ? createSessionsSendTool({
+                agentSessionKey: options?.agentSessionKey,
+                agentChannel: options?.agentChannel,
+                sandboxed: options?.sandboxed,
+                config: resolvedConfig,
+                callGateway: openClawToolsDeps.callGateway,
+              })
+            : null,
+          isRuntimeToolAllowed(runtimeToolsAllow, "sessions_spawn")
+            ? createSessionsSpawnTool({
+                agentSessionKey: options?.agentSessionKey,
+                agentChannel: options?.agentChannel,
+                agentAccountId: options?.agentAccountId,
+                agentTo: options?.agentTo,
+                agentThreadId: options?.agentThreadId,
+                agentGroupId: options?.agentGroupId,
+                agentGroupChannel: options?.agentGroupChannel,
+                agentGroupSpace: options?.agentGroupSpace,
+                agentMemberRoleIds: options?.agentMemberRoleIds,
+                sandboxed: options?.sandboxed,
+                config: resolvedConfig,
+                requesterAgentIdOverride: options?.requesterAgentIdOverride,
+                workspaceDir: spawnWorkspaceDir,
+              })
+            : null,
+        ])),
+    ...collectPresentOpenClawTools([
+      isRuntimeToolAllowed(runtimeToolsAllow, "sessions_yield")
+        ? createSessionsYieldTool({
+            sessionId: options?.sessionId,
+            onYield: options?.onYield,
+          })
+        : null,
+      isRuntimeToolAllowed(runtimeToolsAllow, "subagents")
+        ? createSubagentsTool({
             agentSessionKey: options?.agentSessionKey,
-            agentChannel: options?.agentChannel,
-            sandboxed: options?.sandboxed,
-            config: resolvedConfig,
-            callGateway: openClawToolsDeps.callGateway,
-          }),
-          createSessionsSpawnTool({
+          })
+        : null,
+      isRuntimeToolAllowed(runtimeToolsAllow, "session_status")
+        ? createSessionStatusTool({
             agentSessionKey: options?.agentSessionKey,
-            agentChannel: options?.agentChannel,
-            agentAccountId: options?.agentAccountId,
-            agentTo: options?.agentTo,
-            agentThreadId: options?.agentThreadId,
-            agentGroupId: options?.agentGroupId,
-            agentGroupChannel: options?.agentGroupChannel,
-            agentGroupSpace: options?.agentGroupSpace,
-            agentMemberRoleIds: options?.agentMemberRoleIds,
-            sandboxed: options?.sandboxed,
             config: resolvedConfig,
-            requesterAgentIdOverride: options?.requesterAgentIdOverride,
-            workspaceDir: spawnWorkspaceDir,
-          }),
-        ]),
-    createSessionsYieldTool({
-      sessionId: options?.sessionId,
-      onYield: options?.onYield,
-    }),
-    createSubagentsTool({
-      agentSessionKey: options?.agentSessionKey,
-    }),
-    createSessionStatusTool({
-      agentSessionKey: options?.agentSessionKey,
-      config: resolvedConfig,
-      sandboxed: options?.sandboxed,
-    }),
+            sandboxed: options?.sandboxed,
+          })
+        : null,
+    ]),
     ...collectPresentOpenClawTools([webSearchTool, webFetchTool, imageTool, pdfTool]),
   ];
 

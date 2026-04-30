@@ -4,6 +4,7 @@ type MockRegistryToolEntry = {
   pluginId: string;
   optional: boolean;
   source: string;
+  names?: string[];
   factory: (ctx: unknown) => unknown;
 };
 
@@ -50,6 +51,7 @@ function createContext() {
 
 function createResolveToolsParams(params?: {
   toolAllowlist?: readonly string[];
+  runtimeToolAllowlist?: readonly string[];
   existingToolNames?: Set<string>;
   env?: NodeJS.ProcessEnv;
   suppressNameConflicts?: boolean;
@@ -58,6 +60,9 @@ function createResolveToolsParams(params?: {
   return {
     context: createContext() as never,
     ...(params?.toolAllowlist ? { toolAllowlist: [...params.toolAllowlist] } : {}),
+    ...(params?.runtimeToolAllowlist
+      ? { runtimeToolAllowlist: [...params.runtimeToolAllowlist] }
+      : {}),
     ...(params?.existingToolNames ? { existingToolNames: params.existingToolNames } : {}),
     ...(params?.env ? { env: params.env } : {}),
     ...(params?.suppressNameConflicts ? { suppressNameConflicts: true } : {}),
@@ -67,7 +72,7 @@ function createResolveToolsParams(params?: {
 
 function setRegistry(entries: MockRegistryToolEntry[]) {
   const registry = {
-    tools: entries,
+    tools: entries.map((entry) => ({ ...entry, names: entry.names ?? [] })),
     diagnostics: [] as Array<{
       level: string;
       pluginId: string;
@@ -233,6 +238,37 @@ describe("resolvePluginTools optional tools", () => {
     const tools = resolveOptionalDemoTools();
 
     expect(tools).toHaveLength(0);
+  });
+
+  it("skips plugin factories whose declared tool names cannot match runtime toolsAllow", () => {
+    const skippedFactory = vi.fn(() => makeTool("other_tool"));
+    const memoryFactory = vi.fn(() => makeTool("memory_search"));
+    setRegistry([
+      {
+        pluginId: "other",
+        optional: false,
+        source: "/tmp/other.js",
+        names: ["other_tool"],
+        factory: skippedFactory,
+      },
+      {
+        pluginId: "memory",
+        optional: false,
+        source: "/tmp/memory.js",
+        names: ["memory_search"],
+        factory: memoryFactory,
+      },
+    ]);
+
+    const tools = resolvePluginTools(
+      createResolveToolsParams({
+        runtimeToolAllowlist: ["memory_search"],
+      }),
+    );
+
+    expect(skippedFactory).not.toHaveBeenCalled();
+    expect(memoryFactory).toHaveBeenCalledOnce();
+    expectResolvedToolNames(tools, ["memory_search"]);
   });
 
   it.each([
