@@ -83,7 +83,7 @@ describe("scripts/lib/plugin-prerelease-test-plan.mjs", () => {
 
   it("uses kitchen-sink npm and ClawHub scenarios as the registry install canary", () => {
     const lane = findLaneByName("kitchen-sink-plugin");
-    const script = readFileSync("scripts/e2e/kitchen-sink-plugin-docker.sh", "utf8");
+    const dockerScript = readFileSync("scripts/e2e/kitchen-sink-plugin-docker.sh", "utf8");
     const sweepScript = readFileSync("scripts/e2e/lib/kitchen-sink-plugin/sweep.sh", "utf8");
     const assertionsScript = readFileSync(
       "scripts/e2e/lib/kitchen-sink-plugin/assertions.mjs",
@@ -99,13 +99,13 @@ describe("scripts/lib/plugin-prerelease-test-plan.mjs", () => {
         stateScenario: "empty",
       }),
     );
-    expect(script).toContain("npm:@openclaw/kitchen-sink@latest");
-    expect(script).toContain("npm-latest-conformance");
-    expect(script).toContain("npm-latest-adversarial");
-    expect(script).toContain("npm:@openclaw/kitchen-sink@beta");
-    expect(script).toContain("clawhub:openclaw-kitchen-sink@latest");
-    expect(script).toContain("clawhub:openclaw-kitchen-sink@beta");
-    expect(script).toContain("scripts/e2e/lib/kitchen-sink-plugin/sweep.sh");
+    expect(dockerScript).toContain("npm:@openclaw/kitchen-sink@latest");
+    expect(dockerScript).toContain("npm-latest-conformance");
+    expect(dockerScript).toContain("npm-latest-adversarial");
+    expect(dockerScript).toContain("npm:@openclaw/kitchen-sink@beta");
+    expect(dockerScript).toContain("clawhub:openclaw-kitchen-sink@latest");
+    expect(dockerScript).toContain("clawhub:openclaw-kitchen-sink@beta");
+    expect(dockerScript).toContain("scripts/e2e/lib/kitchen-sink-plugin/sweep.sh");
     expect(sweepScript).toContain('plugins install "$KITCHEN_SINK_SPEC"');
     expect(sweepScript).toContain("KITCHEN_SINK_PERSONALITY");
     expect(sweepScript).toContain('plugins uninstall "$KITCHEN_SINK_SPEC" --force');
@@ -134,7 +134,7 @@ describe("scripts/lib/plugin-prerelease-test-plan.mjs", () => {
     expect(readFileSync("scripts/e2e/lib/clawhub-fixture-server.cjs", "utf8")).toContain(
       'from "openclaw/plugin-sdk/plugin-entry"',
     );
-    expect(script).toContain("docker stats --no-stream");
+    expect(dockerScript).toContain("docker stats --no-stream");
     expect(sweepScript).toContain("scan_logs_for_unexpected_errors");
   });
 
