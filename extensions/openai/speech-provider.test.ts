@@ -15,11 +15,17 @@ vi.mock("openclaw/plugin-sdk/ssrf-runtime", () => ({
   ssrfPolicyFromHttpBaseUrlAllowedHostname: () => undefined,
 }));
 
-function isSpeechRequestBody(value: unknown): value is { response_format?: string } {
+function isSpeechRequestBody(value: unknown): value is {
+  instructions?: string;
+  response_format?: string;
+} {
   return Boolean(value) && typeof value === "object" && !Array.isArray(value);
 }
 
-function parseRequestBody(init: RequestInit | undefined): { response_format?: string } {
+function parseRequestBody(init: RequestInit | undefined): {
+  instructions?: string;
+  response_format?: string;
+} {
   if (typeof init?.body !== "string") {
     throw new Error("expected string request body");
   }
@@ -239,5 +245,56 @@ describe("buildOpenAISpeechProvider", () => {
     expect(result.outputFormat).toBe("wav");
     expect(result.fileExtension).toBe(".wav");
     expect(result.voiceCompatible).toBe(false);
+  });
+
+  it("applies provider override instructions to speech requests", async () => {
+    const provider = buildOpenAISpeechProvider();
+    const fetchMock = vi.fn(async (_url: string, init?: RequestInit) => {
+      const body = parseRequestBody(init);
+      expect(body.instructions).toBe("Speak in a warm, upbeat, cheerful tone.");
+      return new Response(new Uint8Array([1, 2, 3]), { status: 200 });
+    });
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    await provider.synthesize({
+      text: "hello",
+      cfg: {} as never,
+      providerConfig: {
+        apiKey: "sk-test",
+      },
+      providerOverrides: {
+        instructions: "Speak in a warm, upbeat, cheerful tone.",
+      },
+      target: "audio-file",
+      timeoutMs: 1_000,
+    });
+
+    expect(fetchMock).toHaveBeenCalledOnce();
+  });
+
+  it("preserves configured instructions when applying provider override instructions", async () => {
+    const provider = buildOpenAISpeechProvider();
+    const fetchMock = vi.fn(async (_url: string, init?: RequestInit) => {
+      const body = parseRequestBody(init);
+      expect(body.instructions).toBe("Persona: Alfred\n\nSpeak in a warm, upbeat, cheerful tone.");
+      return new Response(new Uint8Array([1, 2, 3]), { status: 200 });
+    });
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    await provider.synthesize({
+      text: "hello",
+      cfg: {} as never,
+      providerConfig: {
+        apiKey: "sk-test",
+        instructions: "Persona: Alfred",
+      },
+      providerOverrides: {
+        instructions: "Speak in a warm, upbeat, cheerful tone.",
+      },
+      target: "audio-file",
+      timeoutMs: 1_000,
+    });
+
+    expect(fetchMock).toHaveBeenCalledOnce();
   });
 });
