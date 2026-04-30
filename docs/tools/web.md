@@ -221,8 +221,12 @@ examples.
 - choose it with `tools.web.fetch.provider`
 - or omit that field and let OpenClaw auto-detect the first ready web-fetch
   provider from available credentials
-- today the bundled web-fetch provider is Firecrawl, configured under
-  `plugins.entries.firecrawl.config.webFetch.*`
+- bundled web-fetch providers:
+
+  | Provider                      | Auto-detect order | API key                                                                                                         |
+  | ----------------------------- | ----------------- | --------------------------------------------------------------------------------------------------------------- |
+  | [Firecrawl](/tools/firecrawl) | 50                | `FIRECRAWL_API_KEY` or `plugins.entries.firecrawl.config.webFetch.apiKey`                                       |
+  | [Tavily](/tools/tavily)       | 70                | `TAVILY_API_KEY` or `plugins.entries.tavily.config.webSearch.apiKey` (with optional `webFetch.apiKey` override) |
 
 When you choose **Kimi** during `openclaw onboard` or
 `openclaw configure --section web`, OpenClaw can also ask for:
