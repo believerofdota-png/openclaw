@@ -216,6 +216,7 @@ export function createFeishuReplyDispatcher(params: CreateFeishuReplyDispatcherP
   const tableMode = core.channel.text.resolveMarkdownTableMode({ cfg, channel: "feishu" });
   const renderMode = account.config?.renderMode ?? "auto";
   const streamingEnabled = account.config?.streaming !== false && renderMode !== "raw";
+  const streamingSearchFallbackEnabled = account.config?.streamingSearchFallback === true;
   const reasoningPreviewEnabled = streamingEnabled && params.allowReasoningPreview === true;
 
   let streaming: FeishuStreamingSession | null = null;
@@ -375,6 +376,9 @@ export function createFeishuReplyDispatcher(params: CreateFeishuReplyDispatcherP
         }
         const finalNote = resolveCardNote(agentId, identity, prefixContext.prefixContext);
         await streaming.close(text, { note: finalNote });
+        if (streamingSearchFallbackEnabled && text.trim()) {
+          await sendSearchableStreamingFallback(text);
+        }
         // Track the raw streamed text so the duplicate-final check in deliver()
         // can skip the redundant text delivery that arrives after onIdle closes
         // the streaming card.
@@ -448,6 +452,30 @@ export function createFeishuReplyDispatcher(params: CreateFeishuReplyDispatcherP
       },
     });
   };
+
+  async function sendSearchableStreamingFallback(text: string) {
+    try {
+      const chunkSource = core.channel.text.convertMarkdownTables(text, tableMode);
+      const chunks = resolveTextChunksWithFallback(
+        chunkSource,
+        core.channel.text.chunkTextWithMode(chunkSource, textChunkLimit, chunkMode),
+      );
+      for (const chunk of chunks) {
+        await sendMessageFeishu({
+          cfg,
+          to: chatId,
+          text: chunk,
+          replyToMessageId: sendReplyToMessageId,
+          replyInThread: effectiveReplyInThread,
+          accountId,
+        });
+      }
+    } catch (error) {
+      params.runtime.error?.(
+        `feishu[${account.accountId}]: streaming searchable text fallback failed: ${String(error)}`,
+      );
+    }
+  }
 
   const { dispatcher, replyOptions, markDispatchIdle } =
     core.channel.reply.createReplyDispatcherWithTyping({
