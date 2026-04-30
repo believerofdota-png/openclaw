@@ -1045,6 +1045,7 @@ export async function runEmbeddedPiAgent(
             inputProvenance: params.inputProvenance,
             streamParams: params.streamParams,
             modelRun: params.modelRun,
+            embeddedMode: params.embeddedMode,
             promptMode: params.promptMode,
             ownerNumbers: params.ownerNumbers,
             enforceFinalTag: params.enforceFinalTag,
