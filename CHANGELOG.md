@@ -11,6 +11,7 @@ Docs: https://docs.openclaw.ai
 
 ### Fixes
 
+- Agents/ACPX: stop forwarding `timeout` and `timeout_seconds` setSessionConfigOption calls to Claude ACP sessions, since `claude-agent-acp@0.31.x` rejects them with "Unknown config option: timeout" and surfaces ACP_TURN_FAILED on every spawn. The OpenClaw turn-timeout watchdog still runs in the manager via `agents.defaults.timeoutSeconds`. Codex was already covered by the same skip; the filter now applies to all backends. Thanks @henkterharmsel.
 - Plugins/runtime-deps: accept already materialized package-level runtime-deps supersets as converged, so later lazy plugin activation no longer prunes and relaunches `pnpm install` after gateway startup pre-staging. Fixes #75283. Thanks @brokemac79.
 - TTS/providers: keep bundled speech-provider compat fallback available when plugins are globally disabled, so cold gateway and CLI startup can still resolve fallback speech providers instead of leaving explicit TTS provider selection with no registered providers. Refs #75265. Thanks @sliekens.
 - Discord: collapse repeated native slash-command deploy rate-limit startup logs into one non-fatal warning while keeping per-request REST timing in verbose output. Thanks @discord.
