@@ -23,12 +23,13 @@ type QueuedWizardPrompterFactory<T extends WizardPromptHarness> = (params: {
   textValues?: string[];
 }) => T;
 
-const WHATSAPP_OWNER_NUMBER_INPUT = "+1 (555) 555-0123";
-const WHATSAPP_OWNER_NUMBER = "+15555550123";
-const WHATSAPP_PERSONAL_NUMBER_INPUT = "+1 (555) 111-2222";
-const WHATSAPP_PERSONAL_NUMBER = "+15551112222";
-const WHATSAPP_ACCESS_NOTE_TITLE = "WhatsApp DM access";
-const WHATSAPP_LOGIN_NOTE_TITLE = "WhatsApp";
+export const WHATSAPP_OWNER_NUMBER_INPUT = "+1 (555) 555-0123";
+export const WHATSAPP_OWNER_NUMBER = "+15555550123";
+export const WHATSAPP_PERSONAL_NUMBER_INPUT = "+1 (555) 111-2222";
+export const WHATSAPP_PERSONAL_NUMBER = "+15551112222";
+export const WHATSAPP_ACCESS_NOTE_TITLE = "WhatsApp DM access";
+export const WHATSAPP_LOGIN_NOTE_TITLE = "WhatsApp";
+export const WHATSAPP_NEXT_STEPS_NOTE_TITLE = "WhatsApp next steps";
 
 export function createWhatsAppRootAllowFromConfig(): WhatsAppSetupConfig {
   return {
@@ -195,6 +196,17 @@ export function expectWhatsAppLoginFollowup(harness: WizardPromptHarness): void 
     expect.stringContaining("openclaw channels login"),
     WHATSAPP_LOGIN_NOTE_TITLE,
   );
+}
+
+export function expectWhatsAppNextStepsNote(harness: WizardPromptHarness): void {
+  expect(harness.note).toHaveBeenCalledWith(
+    expect.stringContaining("openclaw message send --channel whatsapp"),
+    WHATSAPP_NEXT_STEPS_NOTE_TITLE,
+  );
+}
+
+export function expectNoWhatsAppNextStepsNote(harness: WizardPromptHarness): void {
+  expect(harness.note).not.toHaveBeenCalledWith(expect.anything(), WHATSAPP_NEXT_STEPS_NOTE_TITLE);
 }
 
 export function expectWhatsAppWorkAccountAccessNote(harness: WizardPromptHarness): void {
