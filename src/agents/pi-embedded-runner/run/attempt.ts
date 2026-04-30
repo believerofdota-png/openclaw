@@ -83,6 +83,7 @@ import { resolveModelAuthMode } from "../../model-auth.js";
 import { resolveDefaultModelForAgent } from "../../model-selection.js";
 import { supportsModelTools } from "../../model-tool-support.js";
 import { releaseWsSession } from "../../openai-ws-stream.js";
+import { resolveOpenClawPluginToolsForOptions } from "../../openclaw-plugin-tools.js";
 import { resolveOwnerDisplaySetting } from "../../owner-display.js";
 import { createBundleLspToolRuntime } from "../../pi-bundle-lsp-runtime.js";
 import { TOOL_NAME_SEPARATOR } from "../../pi-bundle-mcp-names.js";
@@ -100,6 +101,7 @@ import {
   resolveBootstrapTotalMaxChars,
 } from "../../pi-embedded-helpers.js";
 import { subscribeEmbeddedPiSession } from "../../pi-embedded-subscribe.js";
+import { extractAssistantVisibleText } from "../../pi-embedded-utils.js";
 import { createPreparedEmbeddedPiSettingsManager } from "../../pi-project-settings.js";
 import {
   applyPiAutoCompactionGuard,
@@ -158,7 +160,7 @@ import {
 import { UNKNOWN_TOOL_THRESHOLD } from "../../tool-loop-detection.js";
 import { normalizeToolName } from "../../tool-policy.js";
 import { shouldAllowProviderOwnedThinkingReplay } from "../../transcript-policy.js";
-import { normalizeUsage, type NormalizedUsage } from "../../usage.js";
+import { normalizeUsage, type NormalizedUsage, type UsageLike } from "../../usage.js";
 import { DEFAULT_BOOTSTRAP_FILENAME } from "../../workspace.js";
 import { isRunnerAbortError } from "../abort.js";
 import { isCacheTtlEligibleProvider, readLastCacheTtlTimestamp } from "../cache-ttl.js";
@@ -510,6 +512,308 @@ export function shouldCreateBundleMcpRuntimeForAttempt(params: {
   );
 }
 
+const MEMORY_ONLY_EMBEDDED_TOOLS = ["memory_recall", "memory_search", "memory_get"] as const;
+const MEMORY_ONLY_EMBEDDED_TOOL_SET = new Set<string>(
+  MEMORY_ONLY_EMBEDDED_TOOLS.map((name) => normalizeToolName(name)),
+);
+const MEMORY_ONLY_EMBEDDED_SYSTEM_PROMPT =
+  "You are a memory retrieval worker for another OpenClaw agent. " +
+  "Use only the available memory tools. Return either NONE or concise memory context relevant to the final answer.";
+
+export function isMemoryOnlyEmbeddedToolsAllow(toolsAllow?: string[]): boolean {
+  if (!toolsAllow || toolsAllow.length === 0) {
+    return false;
+  }
+  return toolsAllow.every((toolName) =>
+    MEMORY_ONLY_EMBEDDED_TOOL_SET.has(normalizeToolName(toolName)),
+  );
+}
+
+function readAssistantMessageText(message: AgentMessage | undefined): string {
+  if (!message || message.role !== "assistant") {
+    return "";
+  }
+  return extractAssistantVisibleText(message as never).trim();
+}
+
+function findLastAssistantMessage(messages: AgentMessage[]): AgentMessage | undefined {
+  for (let index = messages.length - 1; index >= 0; index -= 1) {
+    const message = messages[index];
+    if (message?.role === "assistant") {
+      return message;
+    }
+  }
+  return undefined;
+}
+
+async function runMemoryOnlyEmbeddedAttempt(
+  params: EmbeddedRunAttemptParams & {
+    resolvedWorkspace: string;
+    effectiveWorkspace: string;
+    sessionAgentId: string | undefined;
+    runAbortController: AbortController;
+    prepStages: ReturnType<typeof createEmbeddedRunStageTracker>;
+    emitPrepStageSummary: (phase: string) => void;
+  },
+): Promise<EmbeddedRunAttemptResult> {
+  if (!isMemoryOnlyEmbeddedToolsAllow(params.toolsAllow)) {
+    throw new Error("embeddedMode=memory-only requires toolsAllow to contain only memory tools");
+  }
+
+  const agentDir = params.agentDir ?? resolveOpenClawAgentDir();
+  const resolvedTools = resolveOpenClawPluginToolsForOptions({
+    options: {
+      agentSessionKey: params.sessionKey,
+      agentChannel: normalizeMessageChannel(params.messageChannel ?? params.messageProvider),
+      agentAccountId: params.agentAccountId,
+      agentDir,
+      workspaceDir: params.effectiveWorkspace,
+      config: params.config,
+      modelProvider: params.provider,
+      runtimeToolsAllow: params.toolsAllow ?? [],
+      requesterAgentIdOverride: params.sessionAgentId,
+      disableMessageTool: true,
+    },
+    resolvedConfig: params.config,
+    existingToolNames: new Set<string>(),
+  });
+  const effectiveTools = applyEmbeddedAttemptToolsAllow(resolvedTools, params.toolsAllow);
+  params.prepStages.mark("memory-tools");
+  const toolsEnabled = supportsModelTools(params.model);
+  const emptyExplicitToolAllowlistError = buildEmptyExplicitToolAllowlistError({
+    sources: [{ label: "runtime toolsAllow", entries: params.toolsAllow ?? [] }],
+    callableToolNames: effectiveTools.map((tool) => tool.name),
+    toolsEnabled,
+  });
+  if (emptyExplicitToolAllowlistError) {
+    throw emptyExplicitToolAllowlistError;
+  }
+
+  await repairSessionFileIfNeeded({
+    sessionFile: params.sessionFile,
+    warn: (message) => log.warn(message),
+  });
+  await fs.mkdir(path.dirname(params.sessionFile), { recursive: true });
+
+  const sessionManager = guardSessionManager(SessionManager.open(params.sessionFile), {
+    agentId: params.sessionAgentId,
+    sessionKey: params.sessionKey,
+    config: params.config,
+    contextWindowTokens: params.contextTokenBudget,
+    inputProvenance: params.inputProvenance,
+    allowedToolNames: new Set(effectiveTools.map((tool) => tool.name)),
+  });
+  const settingsManager = createPreparedEmbeddedPiSettingsManager({
+    cwd: params.effectiveWorkspace,
+    agentDir,
+    cfg: params.config,
+    contextTokenBudget: params.contextTokenBudget,
+  });
+  const resourceLoader = new DefaultResourceLoader({
+    cwd: params.resolvedWorkspace,
+    agentDir,
+    settingsManager,
+    noExtensions: true,
+    noSkills: true,
+    noPromptTemplates: true,
+    noThemes: true,
+    noContextFiles: true,
+    systemPrompt: MEMORY_ONLY_EMBEDDED_SYSTEM_PROMPT,
+    appendSystemPrompt: [],
+  });
+  await resourceLoader.reload();
+  const sessionToolAllowlist = toSessionToolAllowlist(collectRegisteredToolNames(effectiveTools));
+  const { session } = await createAgentSession({
+    cwd: params.resolvedWorkspace,
+    agentDir,
+    authStorage: params.authStorage,
+    modelRegistry: params.modelRegistry,
+    model: params.model,
+    thinkingLevel: mapThinkingLevel(params.thinkLevel),
+    noTools: "all",
+    tools: sessionToolAllowlist,
+    customTools: effectiveTools,
+    sessionManager,
+    settingsManager,
+    resourceLoader,
+  });
+  applySystemPromptOverrideToSession(session, MEMORY_ONLY_EMBEDDED_SYSTEM_PROMPT);
+  session.setActiveToolsByName(sessionToolAllowlist);
+
+  const defaultSessionStreamFn = resolveEmbeddedAgentBaseStreamFn({ session });
+  const providerStreamFn = registerProviderStreamForModel({
+    model: params.model,
+    cfg: params.config,
+    agentDir,
+    workspaceDir: params.effectiveWorkspace,
+  });
+  const shouldUseWebSocketTransport = shouldUseOpenAIWebSocketTransport({
+    provider: params.provider,
+    modelApi: params.model.api,
+    modelBaseUrl: params.model.baseUrl,
+  });
+  const wsApiKey = shouldUseWebSocketTransport
+    ? await resolveEmbeddedAgentApiKey({
+        provider: params.provider,
+        resolvedApiKey: params.resolvedApiKey,
+        authStorage: params.authStorage,
+      })
+    : undefined;
+  session.agent.streamFn = resolveEmbeddedAgentStreamFn({
+    currentStreamFn: defaultSessionStreamFn,
+    providerStreamFn,
+    shouldUseWebSocketTransport,
+    wsApiKey,
+    sessionId: params.sessionId,
+    signal: params.runAbortController.signal,
+    model: params.model,
+    resolvedApiKey: params.resolvedApiKey,
+    authStorage: params.authStorage,
+  });
+  const providerTextTransforms = resolveProviderTextTransforms({
+    provider: params.provider,
+    config: params.config,
+    workspaceDir: params.effectiveWorkspace,
+  });
+  if (providerTextTransforms) {
+    session.agent.streamFn = wrapStreamFnTextTransforms({
+      streamFn: session.agent.streamFn,
+      input: providerTextTransforms.input,
+      output: providerTextTransforms.output,
+      transformSystemPrompt: false,
+    });
+  }
+  params.prepStages.mark("memory-stream-setup");
+  params.emitPrepStageSummary("memory-stream-ready");
+
+  let aborted = Boolean(params.abortSignal?.aborted);
+  let externalAbort = false;
+  let timedOut = false;
+  let promptError: unknown = null;
+  let promptErrorSource: EmbeddedRunAttemptResult["promptErrorSource"] = null;
+  let assistantDeltaText = "";
+  const unsubscribe = session.subscribe((event) => {
+    if (
+      event.type === "message_update" &&
+      event.assistantMessageEvent.type === "text_delta" &&
+      typeof event.assistantMessageEvent.delta === "string"
+    ) {
+      assistantDeltaText += event.assistantMessageEvent.delta;
+    }
+  });
+  const abortRun = (isTimeout = false, reason?: unknown) => {
+    aborted = true;
+    if (isTimeout) {
+      timedOut = true;
+      const timeoutError = new Error("request timed out");
+      timeoutError.name = "TimeoutError";
+      params.runAbortController.abort(reason ?? timeoutError);
+    } else {
+      params.runAbortController.abort(reason);
+    }
+    void session.abort();
+  };
+  const onExternalAbort = () => {
+    externalAbort = true;
+    abortRun(isTimeoutError(params.abortSignal?.reason), params.abortSignal?.reason);
+  };
+  const makeAbortError = (): Error => {
+    const reason = params.runAbortController.signal.reason;
+    if (reason instanceof Error) {
+      const err = new Error(reason.message, { cause: reason });
+      err.name = "AbortError";
+      return err;
+    }
+    const err = new Error("aborted");
+    err.name = "AbortError";
+    return err;
+  };
+  const abortable = <T>(promise: Promise<T>): Promise<T> => {
+    const signal = params.runAbortController.signal;
+    if (signal.aborted) {
+      return Promise.reject(makeAbortError());
+    }
+    return new Promise<T>((resolve, reject) => {
+      const onAbort = () => {
+        signal.removeEventListener("abort", onAbort);
+        reject(makeAbortError());
+      };
+      signal.addEventListener("abort", onAbort, { once: true });
+      promise.then(
+        (value) => {
+          signal.removeEventListener("abort", onAbort);
+          resolve(value);
+        },
+        (err) => {
+          signal.removeEventListener("abort", onAbort);
+          reject(err);
+        },
+      );
+    });
+  };
+  if (params.abortSignal) {
+    if (params.abortSignal.aborted) {
+      onExternalAbort();
+    } else {
+      params.abortSignal.addEventListener("abort", onExternalAbort, { once: true });
+    }
+  }
+  const abortTimer = setTimeout(
+    () => {
+      log.warn(
+        `embedded memory-only run timeout: runId=${params.runId} sessionId=${params.sessionId} timeoutMs=${params.timeoutMs}`,
+      );
+      abortRun(true);
+    },
+    Math.max(1, params.timeoutMs),
+  );
+
+  try {
+    await abortable(session.prompt(params.prompt));
+  } catch (err) {
+    promptError = err;
+    promptErrorSource = "prompt";
+  } finally {
+    clearTimeout(abortTimer);
+    params.abortSignal?.removeEventListener("abort", onExternalAbort);
+    unsubscribe();
+    session.dispose();
+  }
+
+  const messagesSnapshot = session.messages.slice();
+  const lastAssistant = findLastAssistantMessage(messagesSnapshot);
+  const assistantText = readAssistantMessageText(lastAssistant) || assistantDeltaText.trim();
+  const assistantTexts = assistantText ? [assistantText] : [];
+  const lastAssistantUsage = normalizeUsage(
+    (lastAssistant as { usage?: UsageLike } | undefined)?.usage,
+  );
+  return {
+    aborted,
+    externalAbort,
+    timedOut,
+    idleTimedOut: false,
+    timedOutDuringCompaction: false,
+    promptError,
+    promptErrorSource,
+    sessionIdUsed: session.sessionId,
+    sessionFileUsed: params.sessionFile,
+    diagnosticTrace: freezeDiagnosticTraceContext(createDiagnosticTraceContextFromActiveScope()),
+    messagesSnapshot,
+    assistantTexts,
+    toolMetas: [],
+    lastAssistant: lastAssistant as EmbeddedRunAttemptResult["lastAssistant"],
+    didSendViaMessagingTool: false,
+    messagingToolSentTexts: [],
+    messagingToolSentMediaUrls: [],
+    messagingToolSentTargets: [],
+    successfulCronAdds: 0,
+    cloudCodeAssistFormatError: false,
+    attemptUsage: lastAssistantUsage,
+    replayMetadata: { hadPotentialSideEffects: false, replaySafe: true },
+    itemLifecycle: { startedCount: 0, completedCount: 0, activeCount: 0 },
+  };
+}
+
 function collectAttemptExplicitToolAllowlistSources(params: {
   config?: EmbeddedRunAttemptParams["config"];
   sessionKey?: string;
@@ -632,6 +936,17 @@ export async function runEmbeddedAttempt(
     agentId: params.agentId,
   });
   prepStages.mark("workspace-sandbox");
+  if (params.embeddedMode === "memory-only") {
+    return await runMemoryOnlyEmbeddedAttempt({
+      ...params,
+      resolvedWorkspace,
+      effectiveWorkspace,
+      sessionAgentId,
+      runAbortController,
+      prepStages,
+      emitPrepStageSummary,
+    });
+  }
 
   let restoreSkillEnv: (() => void) | undefined;
   let aborted = Boolean(params.abortSignal?.aborted);

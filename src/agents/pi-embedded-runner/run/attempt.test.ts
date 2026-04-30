@@ -11,6 +11,7 @@ import {
   composeSystemPromptWithHookContext,
   decodeHtmlEntitiesInObject,
   applyEmbeddedAttemptToolsAllow,
+  isMemoryOnlyEmbeddedToolsAllow,
   isPrimaryBootstrapRun,
   mergeOrphanedTrailingUserPrompt,
   normalizeMessagesForLlmBoundary,
@@ -79,6 +80,22 @@ describe("applyEmbeddedAttemptToolsAllow", () => {
     expect(
       applyEmbeddedAttemptToolsAllow(tools, [" cron ", "READ"]).map((tool) => tool.name),
     ).toEqual(["cron", "read"]);
+  });
+});
+
+describe("isMemoryOnlyEmbeddedToolsAllow", () => {
+  it("accepts only the active-memory retrieval tool set", () => {
+    expect(isMemoryOnlyEmbeddedToolsAllow(["memory_recall", "memory_search", "memory_get"])).toBe(
+      true,
+    );
+    expect(isMemoryOnlyEmbeddedToolsAllow([" MEMORY_RECALL "])).toBe(true);
+  });
+
+  it("rejects empty or non-memory allowlists", () => {
+    expect(isMemoryOnlyEmbeddedToolsAllow()).toBe(false);
+    expect(isMemoryOnlyEmbeddedToolsAllow([])).toBe(false);
+    expect(isMemoryOnlyEmbeddedToolsAllow(["memory_search", "message"])).toBe(false);
+    expect(isMemoryOnlyEmbeddedToolsAllow(["read"])).toBe(false);
   });
 });
 

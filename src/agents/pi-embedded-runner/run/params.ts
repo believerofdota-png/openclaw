@@ -81,6 +81,8 @@ export type RunEmbeddedPiAgentParams = {
   disableMessageTool?: boolean;
   /** Internal one-shot model probe mode: no tools, no workspace/chat prompt policy. */
   modelRun?: boolean;
+  /** Explicit optimized embedded mode for trusted internal callers. */
+  embeddedMode?: "memory-only";
   /** Explicit system prompt mode override for trusted callers. */
   promptMode?: PromptMode;
   /** Keep the message tool available even when a narrow profile would omit it. */

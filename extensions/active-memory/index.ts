@@ -2134,6 +2134,7 @@ async function runRecallSubagent(params: {
       timeoutMs: params.config.timeoutMs,
       runId: subagentSessionId,
       trigger: "manual",
+      embeddedMode: "memory-only",
       toolsAllow: ["memory_recall", "memory_search", "memory_get"],
       disableMessageTool: true,
       bootstrapContextMode: "lightweight",
