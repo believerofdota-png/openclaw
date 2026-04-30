@@ -1,4 +1,4 @@
-import { beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { makeAttemptResult } from "./run.overflow-compaction.fixture.js";
 import {
   loadRunOverflowCompactionHarness,
@@ -36,5 +36,26 @@ describe("runEmbeddedPiAgent memory-only forwarding", () => {
         bootstrapContextMode: "lightweight",
       }),
     );
+  });
+
+  it("bypasses the global embedded lane for memory-only runs", async () => {
+    mockedRunEmbeddedAttempt.mockResolvedValueOnce(makeAttemptResult());
+    const enqueue = vi.fn(async <T>(task: () => Promise<T>): Promise<T> => await task());
+
+    await runEmbeddedPiAgent({
+      ...overflowBaseRunParams,
+      enqueue,
+      runId: "run-memory-only-lane-bypass",
+      embeddedMode: "memory-only",
+      toolsAllow: ["memory_recall", "memory_search", "memory_get"],
+      bootstrapContextMode: "lightweight",
+    });
+
+    expect(mockedRunEmbeddedAttempt).toHaveBeenCalledWith(
+      expect.objectContaining({
+        embeddedMode: "memory-only",
+      }),
+    );
+    expect(enqueue).toHaveBeenCalledTimes(1);
   });
 });
