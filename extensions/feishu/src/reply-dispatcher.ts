@@ -370,14 +370,15 @@ export function createFeishuReplyDispatcher(params: CreateFeishuReplyDispatcherP
       await partialUpdateQueue;
       if (streaming?.isActive()) {
         statusLine = "";
-        let text = buildCombinedStreamText(reasoningText, streamText);
+        const rawText = buildCombinedStreamText(reasoningText, streamText);
+        let text = rawText;
         if (mentionTargets?.length) {
           text = buildMentionedCardContent(mentionTargets, text);
         }
         const finalNote = resolveCardNote(agentId, identity, prefixContext.prefixContext);
         await streaming.close(text, { note: finalNote });
-        if (streamingSearchFallbackEnabled && text.trim()) {
-          await sendSearchableStreamingFallback(text);
+        if (streamingSearchFallbackEnabled && rawText.trim()) {
+          await sendSearchableStreamingFallback(rawText);
         }
         // Track the raw streamed text so the duplicate-final check in deliver()
         // can skip the redundant text delivery that arrives after onIdle closes
@@ -460,13 +461,14 @@ export function createFeishuReplyDispatcher(params: CreateFeishuReplyDispatcherP
         chunkSource,
         core.channel.text.chunkTextWithMode(chunkSource, textChunkLimit, chunkMode),
       );
-      for (const chunk of chunks) {
+      for (const [index, chunk] of chunks.entries()) {
         await sendMessageFeishu({
           cfg,
           to: chatId,
           text: chunk,
           replyToMessageId: sendReplyToMessageId,
           replyInThread: effectiveReplyInThread,
+          mentions: index === 0 ? mentionTargets : undefined,
           accountId,
         });
       }
