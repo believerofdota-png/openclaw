@@ -6989,6 +6989,24 @@ export const GENERATED_BASE_CONFIG_SCHEMA: BaseConfigSchemaResponse = {
                       },
                       additionalProperties: false,
                     },
+                    autoEmotion: {
+                      type: "object",
+                      properties: {
+                        enabled: {
+                          type: "boolean",
+                        },
+                        fallback: {
+                          type: "string",
+                        },
+                        allowed: {
+                          type: "array",
+                          items: {
+                            type: "string",
+                          },
+                        },
+                      },
+                      additionalProperties: false,
+                    },
                     providers: {
                       type: "object",
                       propertyNames: {
@@ -19779,6 +19797,24 @@ export const GENERATED_BASE_CONFIG_SCHEMA: BaseConfigSchemaResponse = {
                   },
                   allowSeed: {
                     type: "boolean",
+                  },
+                },
+                additionalProperties: false,
+              },
+              autoEmotion: {
+                type: "object",
+                properties: {
+                  enabled: {
+                    type: "boolean",
+                  },
+                  fallback: {
+                    type: "string",
+                  },
+                  allowed: {
+                    type: "array",
+                    items: {
+                      type: "string",
+                    },
                   },
                 },
                 additionalProperties: false,
