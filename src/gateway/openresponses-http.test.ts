@@ -1340,10 +1340,15 @@ describe("OpenResponses HTTP API (e2e)", () => {
       const body = (await res.json()) as {
         output?: Array<{ type: string; name?: string; arguments?: string }>;
       };
+      // Order matches streaming: assistant message at index 0, audit items 1+.
+      expect((body.output ?? []).map((item) => item.type)).toEqual([
+        "message",
+        "function_call",
+        "function_call",
+      ]);
       const functionCalls = (body.output ?? []).filter((item) => item.type === "function_call");
       expect(functionCalls.map((c) => c.name)).toEqual(["bash", "read"]);
       expect(JSON.parse(functionCalls[0]?.arguments ?? "{}")).toEqual({ command: "ls" });
-      expect(body.output?.some((item) => item.type === "message")).toBe(true);
     } finally {
       await server.close({ reason: "expose builtin tools test done" });
       await writeGatewayConfig({});

@@ -281,12 +281,6 @@ type CapturedBuiltInToolCall = {
   arguments: string;
 };
 
-type BuiltInToolCallCapture = {
-  dispose: () => void;
-  drain: () => CapturedBuiltInToolCall[];
-  onCapture: (cb: (call: CapturedBuiltInToolCall) => void) => void;
-};
-
 function stringifyToolArgs(args: unknown): string {
   if (args === undefined || args === null) {
     return "{}";
@@ -301,59 +295,32 @@ function stringifyToolArgs(args: unknown): string {
   }
 }
 
-function createBuiltInToolCallCapture(params: {
+// Returns a capture record when `evt` is a built-in tool's `phase: "start"`
+// event for this run that is not shadowed by a caller-provided client tool;
+// otherwise null. Pure: subscription/dispatch is the caller's job.
+function tryCaptureBuiltInToolCall(params: {
+  evt: { runId: string; stream: string; data?: Record<string, unknown> };
   runId: string;
   clientToolNames: Set<string>;
-}): BuiltInToolCallCapture {
-  const captured: CapturedBuiltInToolCall[] = [];
-  const seenToolCallIds = new Set<string>();
-  const listeners: Array<(call: CapturedBuiltInToolCall) => void> = [];
-  const unsubscribe = onAgentEvent((evt) => {
-    if (evt.runId !== params.runId) {
-      return;
-    }
-    if (evt.stream !== "tool") {
-      return;
-    }
-    if (evt.data?.phase !== "start") {
-      return;
-    }
-    const name = typeof evt.data.name === "string" ? evt.data.name.trim() : "";
-    if (!name) {
-      return;
-    }
-    if (params.clientToolNames.has(name)) {
-      return;
-    }
-    const toolCallId =
-      typeof evt.data.toolCallId === "string" && evt.data.toolCallId.trim().length > 0
-        ? evt.data.toolCallId
-        : `builtin_${randomUUID()}`;
-    if (seenToolCallIds.has(toolCallId)) {
-      return;
-    }
-    seenToolCallIds.add(toolCallId);
-    const call: CapturedBuiltInToolCall = {
-      itemId: `call_${randomUUID()}`,
-      callId: toolCallId,
-      name,
-      arguments: stringifyToolArgs(evt.data.args),
-    };
-    captured.push(call);
-    for (const cb of listeners) {
-      try {
-        cb(call);
-      } catch (err) {
-        logWarn(`openresponses: built-in tool capture listener failed: ${String(err)}`);
-      }
-    }
-  });
+}): CapturedBuiltInToolCall | null {
+  const { evt, runId, clientToolNames } = params;
+  if (evt.runId !== runId || evt.stream !== "tool" || evt.data?.phase !== "start") {
+    return null;
+  }
+  const name = typeof evt.data.name === "string" ? evt.data.name.trim() : "";
+  if (!name || clientToolNames.has(name)) {
+    return null;
+  }
+  const rawToolCallId = evt.data.toolCallId;
+  const toolCallId =
+    typeof rawToolCallId === "string" && rawToolCallId.trim().length > 0
+      ? rawToolCallId
+      : `builtin_${randomUUID()}`;
   return {
-    dispose: unsubscribe,
-    drain: () => captured.slice(),
-    onCapture: (cb) => {
-      listeners.push(cb);
-    },
+    itemId: `call_${randomUUID()}`,
+    callId: toolCallId,
+    name,
+    arguments: stringifyToolArgs(evt.data.args),
   };
 }
 
@@ -770,12 +737,19 @@ export async function handleOpenResponsesHttpRequest(
 
   if (!stream) {
     const stopWatchingDisconnect = watchClientDisconnect(req, res, abortController);
-    const builtInCapture = exposeBuiltInToolCalls
-      ? createBuiltInToolCallCapture({
-          runId: responseId,
-          clientToolNames: clientToolNameSet,
+    const capturedBuiltInCalls: CapturedBuiltInToolCall[] = [];
+    const unsubscribeBuiltIn = exposeBuiltInToolCalls
+      ? onAgentEvent((evt) => {
+          const captured = tryCaptureBuiltInToolCall({
+            evt,
+            runId: responseId,
+            clientToolNames: clientToolNameSet,
+          });
+          if (captured) {
+            capturedBuiltInCalls.push(captured);
+          }
         })
-      : undefined;
+      : () => {};
     try {
       const result = await runResponsesAgentCommand({
         message: prompt.message,
@@ -801,7 +775,7 @@ export async function handleOpenResponsesHttpRequest(
       const meta = (result as { meta?: unknown } | null)?.meta;
       const { stopReason, pendingToolCalls } = resolveStopReasonAndPendingToolCalls(meta);
 
-      const builtInToolItems: OutputItem[] = (builtInCapture?.drain() ?? []).map((call) =>
+      const builtInToolItems: OutputItem[] = capturedBuiltInCalls.map((call) =>
         createFunctionCallOutputItem({
           id: call.itemId,
           callId: call.callId,
@@ -865,18 +839,20 @@ export async function handleOpenResponsesHttpRequest(
               .join("\n\n")
           : "No response from OpenClaw.";
 
+      // Order matches streaming: assistant message first (output_index 0),
+      // built-in audit items after (output_index 1+).
       const response = createResponseResource({
         id: responseId,
         model,
         status: "completed",
         output: [
-          ...builtInToolItems,
           createAssistantOutputItem({
             id: outputItemId,
             text: content,
             phase: "final_answer",
             status: "completed",
           }),
+          ...builtInToolItems,
         ],
         usage,
       });
@@ -909,7 +885,7 @@ export async function handleOpenResponsesHttpRequest(
       rememberResponseSession();
       sendJson(res, 500, response);
     } finally {
-      builtInCapture?.dispose();
+      unsubscribeBuiltIn();
       stopWatchingDisconnect();
     }
     return true;
@@ -929,46 +905,37 @@ export async function handleOpenResponsesHttpRequest(
   let finalUsage: Usage | undefined;
   let finalizeRequested: { status: ResponseResource["status"]; text: string } | null = null;
 
-  const streamBuiltInCapture = exposeBuiltInToolCalls
-    ? createBuiltInToolCallCapture({
-        runId: responseId,
-        clientToolNames: clientToolNameSet,
-      })
-    : undefined;
   const streamBuiltInItems: OutputItem[] = [];
+  // Index 0 is reserved for the assistant message; built-in audit items and an
+  // optional client-tool function_call use 1+ in arrival order.
   let nextStreamOutputIndex = 1;
-  if (streamBuiltInCapture) {
-    streamBuiltInCapture.onCapture((call) => {
-      if (closed) {
-        return;
-      }
-      const outputIndex = nextStreamOutputIndex++;
-      const item = createFunctionCallOutputItem({
+
+  const emitStreamBuiltInToolCall = (call: CapturedBuiltInToolCall) => {
+    const outputIndex = nextStreamOutputIndex++;
+    writeSseEvent(res, {
+      type: "response.output_item.added",
+      output_index: outputIndex,
+      item: createFunctionCallOutputItem({
         id: call.itemId,
         callId: call.callId,
         name: call.name,
         arguments: call.arguments,
-      });
-      writeSseEvent(res, {
-        type: "response.output_item.added",
-        output_index: outputIndex,
-        item,
-      });
-      const completedItem = createFunctionCallOutputItem({
-        id: call.itemId,
-        callId: call.callId,
-        name: call.name,
-        arguments: call.arguments,
-        status: "completed",
-      });
-      writeSseEvent(res, {
-        type: "response.output_item.done",
-        output_index: outputIndex,
-        item: completedItem,
-      });
-      streamBuiltInItems.push(completedItem);
+      }),
     });
-  }
+    const completedItem = createFunctionCallOutputItem({
+      id: call.itemId,
+      callId: call.callId,
+      name: call.name,
+      arguments: call.arguments,
+      status: "completed",
+    });
+    writeSseEvent(res, {
+      type: "response.output_item.done",
+      output_index: outputIndex,
+      item: completedItem,
+    });
+    streamBuiltInItems.push(completedItem);
+  };
 
   const maybeFinalize = () => {
     if (closed) {
@@ -985,7 +952,6 @@ export async function handleOpenResponsesHttpRequest(
     closed = true;
     stopWatchingDisconnect();
     unsubscribe();
-    streamBuiltInCapture?.dispose();
 
     writeSseEvent(res, {
       type: "response.output_text.done",
@@ -1103,6 +1069,18 @@ export async function handleOpenResponsesHttpRequest(
       return;
     }
 
+    if (exposeBuiltInToolCalls && evt.stream === "tool") {
+      const captured = tryCaptureBuiltInToolCall({
+        evt,
+        runId: responseId,
+        clientToolNames: clientToolNameSet,
+      });
+      if (captured) {
+        emitStreamBuiltInToolCall(captured);
+      }
+      return;
+    }
+
     if (evt.stream === "lifecycle") {
       const phase = evt.data?.phase;
       if (phase === "end" || phase === "error") {
@@ -1116,7 +1094,6 @@ export async function handleOpenResponsesHttpRequest(
   stopWatchingDisconnect = watchClientDisconnect(req, res, abortController, () => {
     closed = true;
     unsubscribe();
-    streamBuiltInCapture?.dispose();
   });
 
   void (async () => {
@@ -1224,7 +1201,6 @@ export async function handleOpenResponsesHttpRequest(
         closed = true;
         stopWatchingDisconnect();
         unsubscribe();
-        streamBuiltInCapture?.dispose();
         rememberResponseSession();
         writeSseEvent(res, { type: "response.completed", response: incompleteResponse });
         writeDone(res);
