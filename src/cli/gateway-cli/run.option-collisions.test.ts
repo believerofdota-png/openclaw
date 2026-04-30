@@ -1,6 +1,6 @@
 import path from "node:path";
 import { Command } from "commander";
-import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { withTempSecretFiles } from "../../test-utils/secret-file-fixture.js";
 import { createCliRuntimeCapture } from "../test-runtime-capture.js";
 
@@ -44,6 +44,29 @@ const controlUiState = vi.hoisted(() => ({
 }));
 
 const { runtimeErrors, defaultRuntime, resetRuntimeCapture } = createCliRuntimeCapture();
+
+const SERVICE_ENV_KEYS = [
+  "LAUNCH_JOB_LABEL",
+  "LAUNCH_JOB_NAME",
+  "XPC_SERVICE_NAME",
+  "OPENCLAW_LAUNCHD_LABEL",
+  "OPENCLAW_SYSTEMD_UNIT",
+  "INVOCATION_ID",
+  "SYSTEMD_EXEC_PID",
+  "JOURNAL_STREAM",
+  "OPENCLAW_WINDOWS_TASK_NAME",
+  "OPENCLAW_SERVICE_MARKER",
+  "OPENCLAW_SERVICE_KIND",
+] as const;
+const originalServiceEnv = new Map<string, string | undefined>(
+  SERVICE_ENV_KEYS.map((key) => [key, process.env[key]]),
+);
+
+function clearServiceEnv() {
+  for (const key of SERVICE_ENV_KEYS) {
+    process.env[key] = "";
+  }
+}
 
 vi.mock("../../config/config.js", () => ({
   getConfigPath: () => "/tmp/openclaw-test-missing-config.json",
@@ -162,6 +185,7 @@ describe("gateway run option collisions", () => {
   let sharedProgram: Command;
 
   beforeAll(async () => {
+    clearServiceEnv();
     ({ addGatewayRunCommand } = await import("./run.js"));
     sharedProgram = new Command();
     sharedProgram.exitOverride();
@@ -169,8 +193,27 @@ describe("gateway run option collisions", () => {
     addGatewayRunCommand(gateway.command("run"));
   });
 
+  afterAll(() => {
+    for (const [key, value] of originalServiceEnv) {
+      if (value === undefined) {
+        delete process.env[key];
+      } else {
+        process.env[key] = value;
+      }
+    }
+  });
+
   beforeEach(() => {
+    clearServiceEnv();
     resetRuntimeCapture();
+    defaultRuntime.log.mockClear();
+    defaultRuntime.error.mockClear();
+    defaultRuntime.writeStdout.mockClear();
+    defaultRuntime.writeJson.mockClear();
+    defaultRuntime.exit.mockReset();
+    defaultRuntime.exit.mockImplementation((code: number) => {
+      throw new Error(`__exit__:${code}`);
+    });
     configState.cfg = {};
     configState.snapshot = { exists: false };
     controlUiState.root = "/tmp/openclaw-control-ui";
@@ -316,11 +359,11 @@ describe("gateway run option collisions", () => {
       name: "GatewayLockError",
     });
     startGatewayServer.mockRejectedValueOnce(err);
+    defaultRuntime.exit.mockImplementationOnce(() => undefined as never);
 
-    await expect(runGatewayCli(["gateway", "run", "--allow-unconfigured"])).rejects.toThrow(
-      "__exit__:0",
-    );
+    await runGatewayCli(["gateway", "run", "--allow-unconfigured"]);
 
+    expect(defaultRuntime.exit).toHaveBeenCalledWith(0);
     expect(writeDiagnosticStabilityBundleForFailureSync).not.toHaveBeenCalled();
   });
 
