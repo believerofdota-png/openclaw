@@ -10,6 +10,7 @@ import type {
   SpeechProviderPlugin,
   SpeechProviderPrepareSynthesisContext,
   SpeechSynthesisRequest,
+  SpeechTelephonySynthesisRequest,
 } from "openclaw/plugin-sdk/speech-core";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -540,6 +541,49 @@ describe("speech-core native voice-note routing", () => {
       persona: "alfred",
     });
     expect(result.attempts?.[0]).not.toHaveProperty("personaBinding");
+  });
+
+  it("passes provider overrides to telephony synthesis", async () => {
+    const synthesizeTelephonyMock = vi.fn(async (_request: SpeechTelephonySynthesisRequest) => ({
+      audioBuffer: Buffer.from("telephony"),
+      outputFormat: "pcm",
+      sampleRate: 24_000,
+    }));
+    installSpeechProviders([
+      createMockSpeechProvider("mock", {
+        synthesizeTelephony: synthesizeTelephonyMock,
+      }),
+    ]);
+
+    const result = await textToSpeechTelephony({
+      text: "Use telephony provider.",
+      cfg: {
+        messages: {
+          tts: {
+            enabled: true,
+            provider: "mock",
+          },
+        },
+      },
+      overrides: {
+        providerOverrides: {
+          mock: {
+            speed: 1.5,
+            voice: "alloy",
+          },
+        },
+      },
+    });
+
+    expect(result.success).toBe(true);
+    expect(synthesizeTelephonyMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        providerOverrides: {
+          speed: 1.5,
+          voice: "alloy",
+        },
+      }),
+    );
   });
 
   it("uses provider defaults when fallback policy allows missing persona bindings", async () => {
