@@ -6,6 +6,7 @@ export type SearchImpl = (opts?: {
   minScore?: number;
   sessionKey?: string;
   qmdSearchModeOverride?: "query" | "search" | "vsearch";
+  timeoutMs?: number;
   onDebug?: (debug: MemorySearchRuntimeDebug) => void;
 }) => Promise<unknown[]>;
 export type MemoryReadParams = { relPath: string; from?: number; lines?: number };
@@ -52,9 +53,11 @@ const stubManager = {
   close: vi.fn(),
 };
 
-const getMemorySearchManagerMock = vi.fn(async (_params: { cfg?: unknown }) => ({
-  manager: stubManager,
-}));
+const getMemorySearchManagerMock = vi.fn(
+  async (_params: { cfg?: unknown; sessionKey?: string }) => ({
+    manager: stubManager,
+  }),
+);
 const readAgentMemoryFileMock = vi.fn(
   async (params: MemoryReadParams) => await readFileImpl(params),
 );

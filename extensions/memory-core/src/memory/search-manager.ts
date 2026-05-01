@@ -51,6 +51,7 @@ type MemorySearchManagerCacheStore = {
 };
 
 const QMD_MANAGER_OPEN_FAILURE_COOLDOWN_MS = 60_000;
+const ACTIVE_MEMORY_QMD_OPEN_TIMEOUT_MS = 1_500;
 
 function createMemorySearchManagerCacheStore(): MemorySearchManagerCacheStore {
   return {
@@ -149,6 +150,8 @@ export async function getMemorySearchManager(params: {
   cfg: OpenClawConfig;
   agentId: string;
   purpose?: MemorySearchManagerPurpose;
+  sessionKey?: string;
+  activeMemoryQmdOpenTimeoutMs?: number;
 }): Promise<MemorySearchManagerResult> {
   const resolved = resolveMemoryBackendConfig(params);
   if (resolved.backend === "qmd" && resolved.qmd) {
@@ -157,6 +160,10 @@ export async function getMemorySearchManager(params: {
     const runtimeConfig = resolveQmdManagerRuntimeConfig(params.cfg, normalizedAgentId);
     const { workspaceDir } = runtimeConfig;
     const transient = params.purpose === "status" || params.purpose === "cli";
+    const activeMemorySession = isActiveMemorySessionKey(params.sessionKey);
+    const activeMemoryOpenTimeoutMs = resolveActiveMemoryQmdOpenTimeoutMs(
+      params.activeMemoryQmdOpenTimeoutMs,
+    );
     const scopeKey = buildQmdManagerScopeKey(normalizedAgentId);
     const identityKey = buildQmdManagerIdentityKey(normalizedAgentId, qmdResolved, runtimeConfig);
 
@@ -271,6 +278,17 @@ export async function getMemorySearchManager(params: {
 
     const pending = PENDING_QMD_MANAGER_CREATES.get(scopeKey);
     if (pending) {
+      if (activeMemorySession) {
+        const startedAt = Date.now();
+        const manager = await waitForActiveMemoryQmdManagerOrFallback({
+          pending: pending.promise,
+          timeoutMs: activeMemoryOpenTimeoutMs,
+          fallbackReason: "qmd-open-timeout",
+          fallbackFactory: async () => await getBuiltinMemorySearchManager(params),
+          startedAt,
+        });
+        return { manager };
+      }
       await pending.promise;
       return await getMemorySearchManager(params);
     }
@@ -302,11 +320,56 @@ export async function getMemorySearchManager(params: {
       }),
     };
     PENDING_QMD_MANAGER_CREATES.set(scopeKey, pendingCreate);
-    const manager = await pendingCreate.promise;
+    const manager = activeMemorySession
+      ? await waitForActiveMemoryQmdManagerOrFallback({
+          pending: pendingCreate.promise,
+          timeoutMs: activeMemoryOpenTimeoutMs,
+          fallbackReason: "qmd-open-timeout",
+          fallbackFactory: async () => await getBuiltinMemorySearchManager(params),
+          startedAt: Date.now(),
+        })
+      : await pendingCreate.promise;
     return manager ? { manager } : await getBuiltinMemorySearchManager(params);
   }
 
   return await getBuiltinMemorySearchManager(params);
+}
+
+function isActiveMemorySessionKey(sessionKey?: string): boolean {
+  return typeof sessionKey === "string" && sessionKey.includes(":active-memory:");
+}
+
+function resolveActiveMemoryQmdOpenTimeoutMs(value: number | undefined): number {
+  return typeof value === "number" && Number.isFinite(value) && value > 0
+    ? Math.floor(value)
+    : ACTIVE_MEMORY_QMD_OPEN_TIMEOUT_MS;
+}
+
+async function waitForActiveMemoryQmdManagerOrFallback(params: {
+  pending: Promise<Maybe<MemorySearchManager>>;
+  timeoutMs: number;
+  fallbackReason: string;
+  fallbackFactory: () => Promise<MemorySearchManagerResult>;
+  startedAt: number;
+}): Promise<Maybe<MemorySearchManager>> {
+  const timeout = new Promise<"timeout">((resolve) => {
+    const timer = setTimeout(() => resolve("timeout"), Math.max(1, params.timeoutMs));
+    timer.unref?.();
+  });
+  const result = await Promise.race([params.pending, timeout]);
+  if (result !== "timeout") {
+    return result;
+  }
+  params.pending.catch(() => undefined);
+  const fallback = await params.fallbackFactory();
+  if (!fallback.manager) {
+    return null;
+  }
+  return new DebugFallbackMemoryManager({
+    fallback: fallback.manager,
+    reason: params.fallbackReason,
+    managerOpenMs: Math.max(0, Date.now() - params.startedAt),
+  });
 }
 
 async function getBuiltinMemorySearchManager(params: {
@@ -334,6 +397,7 @@ class BorrowedMemoryManager implements MemorySearchManager {
       minScore?: number;
       sessionKey?: string;
       qmdSearchModeOverride?: "query" | "search" | "vsearch";
+      timeoutMs?: number;
       onDebug?: (debug: MemorySearchRuntimeDebug) => void;
       sources?: MemorySource[];
     },
@@ -416,6 +480,7 @@ class FallbackMemoryManager implements MemorySearchManager {
       minScore?: number;
       sessionKey?: string;
       qmdSearchModeOverride?: "query" | "search" | "vsearch";
+      timeoutMs?: number;
       onDebug?: (debug: MemorySearchRuntimeDebug) => void;
       sources?: MemorySource[];
     },
@@ -435,7 +500,15 @@ class FallbackMemoryManager implements MemorySearchManager {
     }
     const fallback = await this.ensureFallback();
     if (fallback) {
-      return await fallback.search(query, opts);
+      const results = await fallback.search(query, opts);
+      opts?.onDebug?.({
+        backend: "builtin",
+        fallback: classifyQmdSearchFallbackReason(this.lastError),
+        backendUsed: "builtin",
+        timeoutSource: classifyQmdSearchFallbackReason(this.lastError),
+        ...(opts.timeoutMs ? { qmdSearchTimeoutMs: opts.timeoutMs } : {}),
+      });
+      return results;
     }
     throw new Error(this.lastError ?? "memory search unavailable");
   }
@@ -573,6 +646,91 @@ class FallbackMemoryManager implements MemorySearchManager {
     }
     this.cacheEvicted = true;
     this.onClose?.();
+  }
+}
+
+function classifyQmdSearchFallbackReason(reason: string | undefined): string {
+  if (reason && /\btimed out\b|timeout/i.test(reason)) {
+    return "qmd-search-timeout";
+  }
+  return reason ?? "qmd-search-failed";
+}
+
+class DebugFallbackMemoryManager implements MemorySearchManager {
+  constructor(
+    private readonly params: {
+      fallback: MemorySearchManager;
+      reason: string;
+      managerOpenMs: number;
+    },
+  ) {}
+
+  async search(
+    query: string,
+    opts?: {
+      maxResults?: number;
+      minScore?: number;
+      sessionKey?: string;
+      qmdSearchModeOverride?: "query" | "search" | "vsearch";
+      timeoutMs?: number;
+      onDebug?: (debug: MemorySearchRuntimeDebug) => void;
+      sources?: MemorySource[];
+    },
+  ) {
+    const results = await this.params.fallback.search(query, opts);
+    opts?.onDebug?.({
+      backend: "builtin",
+      fallback: this.params.reason,
+      backendUsed: "builtin",
+      managerOpenMs: this.params.managerOpenMs,
+      timeoutSource: this.params.reason,
+    });
+    return results;
+  }
+
+  async readFile(params: { relPath: string; from?: number; lines?: number }) {
+    return await this.params.fallback.readFile(params);
+  }
+
+  status() {
+    const status = this.params.fallback.status();
+    return {
+      ...status,
+      fallback: { from: "qmd", reason: this.params.reason },
+      custom: {
+        ...status.custom,
+        fallback: {
+          from: "qmd",
+          reason: this.params.reason,
+          managerOpenMs: this.params.managerOpenMs,
+        },
+      },
+    };
+  }
+
+  async sync(params?: {
+    reason?: string;
+    force?: boolean;
+    sessionFiles?: string[];
+    progress?: (update: MemorySyncProgressUpdate) => void;
+  }) {
+    await this.params.fallback.sync?.(params);
+  }
+
+  async probeEmbeddingAvailability(): Promise<MemoryEmbeddingProbeResult> {
+    return await this.params.fallback.probeEmbeddingAvailability();
+  }
+
+  getCachedEmbeddingAvailability(): MemoryEmbeddingProbeResult | null {
+    return this.params.fallback.getCachedEmbeddingAvailability?.() ?? null;
+  }
+
+  async probeVectorAvailability() {
+    return await this.params.fallback.probeVectorAvailability();
+  }
+
+  async close() {
+    await this.params.fallback.close?.();
   }
 }
 

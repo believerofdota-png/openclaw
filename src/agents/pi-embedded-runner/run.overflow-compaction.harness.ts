@@ -7,6 +7,7 @@ import type {
   PluginHookBeforeAgentStartResult,
   PluginHookBeforeModelResolveResult,
   PluginHookBeforePromptBuildResult,
+  PluginAgentTurnPrepareResult,
 } from "../../plugins/types.js";
 import { normalizeLowercaseStringOrEmpty } from "../../shared/string-coerce.js";
 import type { FailoverReason } from "../pi-embedded-helpers/types.js";
@@ -53,6 +54,13 @@ export const mockedGlobalHookRunner = {
       _event: { prompt: string; messages: unknown[] },
       _ctx: PluginHookAgentContext,
     ): Promise<PluginHookBeforePromptBuildResult | undefined> => undefined,
+  ),
+  hasEagerAgentTurnPrepareHooks: vi.fn(() => false),
+  runEagerAgentTurnPrepare: vi.fn(
+    async (
+      _event: { prompt: string; messages: unknown[] },
+      _ctx: PluginHookAgentContext,
+    ): Promise<PluginAgentTurnPrepareResult | undefined> => undefined,
   ),
   runBeforeModelResolve: vi.fn(
     async (
@@ -240,6 +248,10 @@ export function resetRunOverflowCompactionHarnessMocks(): void {
   mockedGlobalHookRunner.runBeforeAgentStart.mockResolvedValue(undefined);
   mockedGlobalHookRunner.runBeforePromptBuild.mockReset();
   mockedGlobalHookRunner.runBeforePromptBuild.mockResolvedValue(undefined);
+  mockedGlobalHookRunner.hasEagerAgentTurnPrepareHooks.mockReset();
+  mockedGlobalHookRunner.hasEagerAgentTurnPrepareHooks.mockReturnValue(false);
+  mockedGlobalHookRunner.runEagerAgentTurnPrepare.mockReset();
+  mockedGlobalHookRunner.runEagerAgentTurnPrepare.mockResolvedValue(undefined);
   mockedGlobalHookRunner.runBeforeModelResolve.mockReset();
   mockedGlobalHookRunner.runBeforeModelResolve.mockResolvedValue(undefined);
   mockedGlobalHookRunner.runBeforeCompaction.mockReset();

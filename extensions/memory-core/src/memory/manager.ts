@@ -307,6 +307,7 @@ export class MemoryIndexManager extends MemoryManagerEmbeddingOps implements Mem
       minScore?: number;
       sessionKey?: string;
       qmdSearchModeOverride?: "query" | "search" | "vsearch";
+      timeoutMs?: number;
       onDebug?: (debug: MemorySearchRuntimeDebug) => void;
       /** When set, only these chunk sources are considered (must be enabled for this manager). */
       sources?: MemorySource[];

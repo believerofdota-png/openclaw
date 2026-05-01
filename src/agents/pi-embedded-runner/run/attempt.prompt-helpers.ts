@@ -94,6 +94,7 @@ export async function resolvePromptBuildHookResult(params: {
   messages: unknown[];
   hookCtx: PluginHookAgentContext;
   hookRunner?: PromptBuildHookRunner | null;
+  eagerAgentTurnPrepareResult?: Promise<PluginAgentTurnPrepareResult | undefined>;
   legacyBeforeAgentStartResult?: PluginHookBeforeAgentStartResult;
 }): Promise<PluginHookBeforePromptBuildResult> {
   const runId = params.hookCtx.runId;
@@ -110,6 +111,12 @@ export async function resolvePromptBuildHookResult(params: {
   if (runId && !cachedInjections) {
     rememberDrainedInjections(runId, queuedContext.queuedInjections);
   }
+  const eagerTurnPrepareResult = params.eagerAgentTurnPrepareResult
+    ? await params.eagerAgentTurnPrepareResult.catch((hookErr: unknown) => {
+        log.warn(`eager agent_turn_prepare hook failed: ${String(hookErr)}`);
+        return undefined;
+      })
+    : undefined;
   const turnPrepareResult =
     params.hookRunner?.runAgentTurnPrepare && params.hookRunner.hasHooks("agent_turn_prepare")
       ? await params.hookRunner
@@ -180,6 +187,7 @@ export async function resolvePromptBuildHookResult(params: {
     systemPrompt: promptBuildResult?.systemPrompt ?? legacyResult?.systemPrompt,
     prependContext: joinPresentTextSegments([
       queuedContext.prependContext,
+      eagerTurnPrepareResult?.prependContext,
       turnPrepareResult?.prependContext,
       heartbeatContribution?.prependContext,
       promptBuildResult?.prependContext,
@@ -187,6 +195,7 @@ export async function resolvePromptBuildHookResult(params: {
     ]),
     appendContext: joinPresentTextSegments([
       queuedContext.appendContext,
+      eagerTurnPrepareResult?.appendContext,
       turnPrepareResult?.appendContext,
       heartbeatContribution?.appendContext,
       promptBuildResult?.appendContext,

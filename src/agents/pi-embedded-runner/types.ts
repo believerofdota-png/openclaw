@@ -116,6 +116,8 @@ export type MemoryOnlyEmbeddedTrace = {
   firstMemoryToolCallMs?: number;
   firstMemoryToolResultMs?: number;
   finalAssistantPayloadMs?: number;
+  postFinalMs?: number;
+  returnMs?: number;
   memoryToolCalls?: number;
   memoryToolResults?: number;
   memoryToolErrors?: number;

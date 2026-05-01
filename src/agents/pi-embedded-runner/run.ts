@@ -669,6 +669,35 @@ export async function runEmbeddedPiAgent(
         lastProfileId = lockedProfileId;
       }
       startupStages.mark("auth");
+      const eagerAgentTurnPrepareResult =
+        params.embeddedMode === "memory-only" ||
+        params.modelRun === true ||
+        !hookRunner?.hasEagerAgentTurnPrepareHooks()
+          ? undefined
+          : (() => {
+              const eagerHookCtx = {
+                runId: params.runId,
+                jobId: params.jobId,
+                agentId: workspaceResolution.agentId,
+                sessionKey: resolvedSessionKey,
+                sessionId: params.sessionId,
+                workspaceDir: resolvedWorkspace,
+                modelProviderId: provider,
+                modelId,
+                messageProvider: params.messageProvider ?? undefined,
+                trigger: params.trigger,
+                channelId: params.messageChannel ?? params.messageProvider ?? undefined,
+              };
+              const promise = hookRunner.runEagerAgentTurnPrepare(
+                { prompt: params.prompt, messages: [], queuedInjections: [] },
+                eagerHookCtx,
+              );
+              promise.catch(() => undefined);
+              log.info(
+                `[trace:embedded-run] eager agent_turn_prepare started: runId=${params.runId} sessionId=${params.sessionId}`,
+              );
+              return promise;
+            })();
       const { sessionAgentId } = resolveSessionAgentIds({
         sessionKey: params.sessionKey,
         config: params.config,
@@ -1022,6 +1051,7 @@ export async function runEmbeddedPiAgent(
             modelRegistry,
             agentId: workspaceResolution.agentId,
             legacyBeforeAgentStartResult,
+            eagerAgentTurnPrepareResult,
             thinkLevel,
             fastMode: params.fastMode,
             verboseLevel: params.verboseLevel,

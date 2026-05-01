@@ -13,6 +13,8 @@ import { addTestHook, TEST_PLUGIN_AGENT_CTX } from "./hooks.test-helpers.js";
 import { createEmptyPluginRegistry, type PluginRegistry } from "./registry.js";
 import type {
   PluginHookAgentContext,
+  PluginAgentTurnPrepareEvent,
+  PluginAgentTurnPrepareResult,
   PluginHookBeforeModelResolveEvent,
   PluginHookBeforeModelResolveResult,
   PluginHookBeforePromptBuildEvent,
@@ -55,6 +57,26 @@ function addBeforePromptBuildHook(
     handler: handler as PluginHookRegistration["handler"],
     priority,
     timeoutMs,
+  });
+}
+
+function addAgentTurnPrepareHook(
+  registry: PluginRegistry,
+  pluginId: string,
+  handler: (
+    event: PluginAgentTurnPrepareEvent,
+    ctx: PluginHookAgentContext,
+  ) => PluginAgentTurnPrepareResult | Promise<PluginAgentTurnPrepareResult>,
+  opts?: { priority?: number; timeoutMs?: number; eager?: boolean },
+) {
+  addTestHook({
+    registry,
+    pluginId,
+    hookName: "agent_turn_prepare",
+    handler: handler as PluginHookRegistration["handler"],
+    ...(opts?.priority !== undefined ? { priority: opts.priority } : {}),
+    ...(opts?.timeoutMs !== undefined ? { timeoutMs: opts.timeoutMs } : {}),
+    ...(opts?.eager === true ? { eager: true } : {}),
   });
 }
 
@@ -209,6 +231,29 @@ describe("model override pipeline wiring", () => {
   });
 
   describe("before_prompt_build (attempt.ts pattern)", () => {
+    it("runs eager agent_turn_prepare separately from normal turn-prepare hooks", async () => {
+      const eagerSpy = vi.fn(() => ({ prependContext: "eager" }));
+      const normalSpy = vi.fn(() => ({ prependContext: "normal" }));
+      addAgentTurnPrepareHook(registry, "eager-plugin", eagerSpy, { eager: true });
+      addAgentTurnPrepareHook(registry, "normal-plugin", normalSpy);
+
+      const runner = createHookRunner(registry);
+      const eagerResult = await runner.runEagerAgentTurnPrepare(
+        { prompt: "test", messages: [], queuedInjections: [] },
+        stubCtx,
+      );
+      const normalResult = await runner.runAgentTurnPrepare(
+        { prompt: "test", messages: [], queuedInjections: [] },
+        stubCtx,
+      );
+
+      expect(eagerResult?.prependContext).toBe("eager");
+      expect(normalResult?.prependContext).toBe("normal");
+      expect(eagerSpy).toHaveBeenCalledTimes(1);
+      expect(normalSpy).toHaveBeenCalledTimes(1);
+      expect(runner.hasEagerAgentTurnPrepareHooks()).toBe(true);
+    });
+
     it.each([
       {
         name: "hook receives prompt and messages and can prepend context",

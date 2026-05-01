@@ -161,6 +161,19 @@ type ActiveMemorySearchDebug = {
   configuredMode?: string;
   effectiveMode?: string;
   fallback?: string;
+  managerOpenMs?: number;
+  backendUsed?: string;
+  qmdSearchTimeoutMs?: number;
+  managerInitMs?: number;
+  waitForPendingUpdateMs?: number;
+  syncBeforeSearchMs?: number;
+  mcporterDaemonStartMs?: number;
+  mcporterCallMs?: number;
+  directQmdCallMs?: number;
+  collectionCount?: number;
+  searchMode?: string;
+  toolName?: string;
+  timeoutSource?: string;
   searchMs?: number;
   hits?: number;
   phase?: string;
@@ -171,6 +184,8 @@ type ActiveMemorySearchDebug = {
   firstMemoryToolCallMs?: number;
   firstMemoryToolResultMs?: number;
   finalAssistantPayloadMs?: number;
+  postFinalMs?: number;
+  returnMs?: number;
   memoryToolCalls?: number;
   memoryToolResults?: number;
   memoryToolErrors?: number;
@@ -1312,6 +1327,8 @@ function formatActiveMemoryTraceForLog(searchDebug: ActiveMemorySearchDebug | un
     ["toolCallMs", searchDebug.firstMemoryToolCallMs],
     ["toolResultMs", searchDebug.firstMemoryToolResultMs],
     ["finalMs", searchDebug.finalAssistantPayloadMs],
+    ["postFinalMs", searchDebug.postFinalMs],
+    ["returnMs", searchDebug.returnMs],
     ["toolCalls", searchDebug.memoryToolCalls],
     ["toolResults", searchDebug.memoryToolResults],
     ["toolErrors", searchDebug.memoryToolErrors],
@@ -1348,6 +1365,35 @@ function buildPluginDebugLine(params: {
   const fallback = sanitizeDebugText(params.searchDebug?.fallback ?? "");
   if (fallback) {
     debugParts.push(`fallback=${fallback}`);
+  }
+  const backendUsed = sanitizeDebugText(params.searchDebug?.backendUsed ?? "");
+  if (backendUsed) {
+    debugParts.push(`backendUsed=${backendUsed}`);
+  }
+  for (const [label, value] of [
+    ["managerOpenMs", params.searchDebug?.managerOpenMs],
+    ["qmdSearchTimeoutMs", params.searchDebug?.qmdSearchTimeoutMs],
+    ["managerInitMs", params.searchDebug?.managerInitMs],
+    ["waitForPendingUpdateMs", params.searchDebug?.waitForPendingUpdateMs],
+    ["syncBeforeSearchMs", params.searchDebug?.syncBeforeSearchMs],
+    ["mcporterDaemonStartMs", params.searchDebug?.mcporterDaemonStartMs],
+    ["mcporterCallMs", params.searchDebug?.mcporterCallMs],
+    ["directQmdCallMs", params.searchDebug?.directQmdCallMs],
+    ["collectionCount", params.searchDebug?.collectionCount],
+  ] as const) {
+    if (typeof value === "number" && Number.isFinite(value)) {
+      debugParts.push(`${label}=${Math.max(0, Math.round(value))}`);
+    }
+  }
+  for (const [label, value] of [
+    ["searchMode", params.searchDebug?.searchMode],
+    ["toolName", params.searchDebug?.toolName],
+    ["timeoutSource", params.searchDebug?.timeoutSource],
+  ] as const) {
+    const text = sanitizeDebugText(value ?? "");
+    if (text) {
+      debugParts.push(`${label}=${text}`);
+    }
   }
   if (
     typeof params.searchDebug?.searchMs === "number" &&
@@ -1606,6 +1652,48 @@ function extractActiveMemorySearchDebugFromSessionRecord(
     configuredMode: normalizeOptionalString(debug?.configuredMode),
     effectiveMode: normalizeOptionalString(debug?.effectiveMode),
     fallback: normalizeOptionalString(debug?.fallback),
+    managerOpenMs:
+      typeof debug?.managerOpenMs === "number" && Number.isFinite(debug.managerOpenMs)
+        ? debug.managerOpenMs
+        : undefined,
+    backendUsed: normalizeOptionalString(debug?.backendUsed),
+    qmdSearchTimeoutMs:
+      typeof debug?.qmdSearchTimeoutMs === "number" && Number.isFinite(debug.qmdSearchTimeoutMs)
+        ? debug.qmdSearchTimeoutMs
+        : undefined,
+    managerInitMs:
+      typeof debug?.managerInitMs === "number" && Number.isFinite(debug.managerInitMs)
+        ? debug.managerInitMs
+        : undefined,
+    waitForPendingUpdateMs:
+      typeof debug?.waitForPendingUpdateMs === "number" &&
+      Number.isFinite(debug.waitForPendingUpdateMs)
+        ? debug.waitForPendingUpdateMs
+        : undefined,
+    syncBeforeSearchMs:
+      typeof debug?.syncBeforeSearchMs === "number" && Number.isFinite(debug.syncBeforeSearchMs)
+        ? debug.syncBeforeSearchMs
+        : undefined,
+    mcporterDaemonStartMs:
+      typeof debug?.mcporterDaemonStartMs === "number" &&
+      Number.isFinite(debug.mcporterDaemonStartMs)
+        ? debug.mcporterDaemonStartMs
+        : undefined,
+    mcporterCallMs:
+      typeof debug?.mcporterCallMs === "number" && Number.isFinite(debug.mcporterCallMs)
+        ? debug.mcporterCallMs
+        : undefined,
+    directQmdCallMs:
+      typeof debug?.directQmdCallMs === "number" && Number.isFinite(debug.directQmdCallMs)
+        ? debug.directQmdCallMs
+        : undefined,
+    collectionCount:
+      typeof debug?.collectionCount === "number" && Number.isFinite(debug.collectionCount)
+        ? debug.collectionCount
+        : undefined,
+    searchMode: normalizeOptionalString(debug?.searchMode),
+    toolName: normalizeOptionalString(debug?.toolName),
+    timeoutSource: normalizeOptionalString(debug?.timeoutSource),
     searchMs:
       typeof debug?.searchMs === "number" && Number.isFinite(debug.searchMs)
         ? debug.searchMs
@@ -1649,6 +1737,19 @@ function normalizeSearchDebug(value: unknown): ActiveMemorySearchDebug | undefin
     configuredMode: normalizeOptionalString(debug.configuredMode),
     effectiveMode: normalizeOptionalString(debug.effectiveMode),
     fallback: normalizeOptionalString(debug.fallback),
+    managerOpenMs: numberField("managerOpenMs"),
+    backendUsed: normalizeOptionalString(debug.backendUsed),
+    qmdSearchTimeoutMs: numberField("qmdSearchTimeoutMs"),
+    managerInitMs: numberField("managerInitMs"),
+    waitForPendingUpdateMs: numberField("waitForPendingUpdateMs"),
+    syncBeforeSearchMs: numberField("syncBeforeSearchMs"),
+    mcporterDaemonStartMs: numberField("mcporterDaemonStartMs"),
+    mcporterCallMs: numberField("mcporterCallMs"),
+    directQmdCallMs: numberField("directQmdCallMs"),
+    collectionCount: numberField("collectionCount"),
+    searchMode: normalizeOptionalString(debug.searchMode),
+    toolName: normalizeOptionalString(debug.toolName),
+    timeoutSource: normalizeOptionalString(debug.timeoutSource),
     searchMs: numberField("searchMs"),
     hits: numberField("hits"),
     phase: normalizeOptionalString(debug.phase),
@@ -1659,6 +1760,8 @@ function normalizeSearchDebug(value: unknown): ActiveMemorySearchDebug | undefin
     firstMemoryToolCallMs: numberField("firstMemoryToolCallMs"),
     firstMemoryToolResultMs: numberField("firstMemoryToolResultMs"),
     finalAssistantPayloadMs: numberField("finalAssistantPayloadMs"),
+    postFinalMs: numberField("postFinalMs"),
+    returnMs: numberField("returnMs"),
     memoryToolCalls: numberField("memoryToolCalls"),
     memoryToolResults: numberField("memoryToolResults"),
     memoryToolErrors: numberField("memoryToolErrors"),
@@ -1671,6 +1774,19 @@ function normalizeSearchDebug(value: unknown): ActiveMemorySearchDebug | undefin
     normalized.configuredMode ||
     normalized.effectiveMode ||
     normalized.fallback ||
+    typeof normalized.managerOpenMs === "number" ||
+    normalized.backendUsed ||
+    typeof normalized.qmdSearchTimeoutMs === "number" ||
+    typeof normalized.managerInitMs === "number" ||
+    typeof normalized.waitForPendingUpdateMs === "number" ||
+    typeof normalized.syncBeforeSearchMs === "number" ||
+    typeof normalized.mcporterDaemonStartMs === "number" ||
+    typeof normalized.mcporterCallMs === "number" ||
+    typeof normalized.directQmdCallMs === "number" ||
+    typeof normalized.collectionCount === "number" ||
+    normalized.searchMode ||
+    normalized.toolName ||
+    normalized.timeoutSource ||
     typeof normalized.searchMs === "number" ||
     typeof normalized.hits === "number" ||
     normalized.phase ||
@@ -1681,6 +1797,8 @@ function normalizeSearchDebug(value: unknown): ActiveMemorySearchDebug | undefin
     typeof normalized.firstMemoryToolCallMs === "number" ||
     typeof normalized.firstMemoryToolResultMs === "number" ||
     typeof normalized.finalAssistantPayloadMs === "number" ||
+    typeof normalized.postFinalMs === "number" ||
+    typeof normalized.returnMs === "number" ||
     typeof normalized.memoryToolCalls === "number" ||
     typeof normalized.memoryToolResults === "number" ||
     typeof normalized.memoryToolErrors === "number" ||
@@ -2680,9 +2798,9 @@ export default definePluginEntry({
       },
     });
 
-    const beforePromptBuildTimeoutMs = config.timeoutMs + TIMEOUT_PARTIAL_DATA_GRACE_MS;
+    const eagerTurnPrepareTimeoutMs = config.timeoutMs + TIMEOUT_PARTIAL_DATA_GRACE_MS;
     api.on(
-      "before_prompt_build",
+      "agent_turn_prepare",
       async (event, ctx) => {
         try {
           refreshLiveConfigFromRuntime();
@@ -2781,12 +2899,12 @@ export default definePluginEntry({
             error instanceof Error ? error.message : String(error),
           );
           api.logger.warn?.(
-            `active-memory: before_prompt_build failed, skipping memory lookup: ${message}`,
+            `active-memory: agent_turn_prepare failed, skipping memory lookup: ${message}`,
           );
           return undefined;
         }
       },
-      { timeoutMs: beforePromptBuildTimeoutMs },
+      { timeoutMs: eagerTurnPrepareTimeoutMs, eager: true },
     );
   },
 });

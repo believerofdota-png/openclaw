@@ -183,25 +183,27 @@ describe("active-memory plugin", () => {
     }
   });
 
-  it("registers a before_prompt_build hook", () => {
-    expect(api.on).toHaveBeenCalledWith("before_prompt_build", expect.any(Function), {
+  it("registers an eager agent_turn_prepare hook", () => {
+    expect(api.on).toHaveBeenCalledWith("agent_turn_prepare", expect.any(Function), {
       timeoutMs: 15_050,
+      eager: true,
     });
-    expect(hookOptions.before_prompt_build?.timeoutMs).toBe(15_050);
+    expect(hookOptions.agent_turn_prepare?.timeoutMs).toBe(15_050);
+    expect(hookOptions.agent_turn_prepare?.eager).toBe(true);
   });
 
-  it("registers before_prompt_build with the configured recall timeout plus partial readback grace", () => {
+  it("registers agent_turn_prepare with the configured recall timeout plus partial readback grace", () => {
     api.pluginConfig = {
       agents: ["main"],
       timeoutMs: 90_000,
     };
     plugin.register(api as unknown as OpenClawPluginApi);
 
-    expect(hookOptions.before_prompt_build?.timeoutMs).toBe(90_050);
+    expect(hookOptions.agent_turn_prepare?.timeoutMs).toBe(90_050);
   });
 
   it("runs recall without recording shared auth-profile failures", async () => {
-    await hooks.before_prompt_build(
+    await hooks.agent_turn_prepare(
       { prompt: "what wings should i order?", messages: [] },
       {
         agentId: "main",
@@ -258,7 +260,7 @@ describe("active-memory plugin", () => {
 
     expect(statusResult.text).toBe("Active Memory: off for this session.");
 
-    const disabledResult = await hooks.before_prompt_build(
+    const disabledResult = await hooks.agent_turn_prepare(
       { prompt: "what wings should i order? active memory toggle", messages: [] },
       {
         agentId: "main",
@@ -285,7 +287,7 @@ describe("active-memory plugin", () => {
 
     expect(onResult.text).toContain("on for this session");
 
-    await hooks.before_prompt_build(
+    await hooks.agent_turn_prepare(
       { prompt: "what wings should i order? active memory toggle", messages: [] },
       {
         agentId: "main",
@@ -341,7 +343,7 @@ describe("active-memory plugin", () => {
 
     expect(statusOffResult.text).toBe("Active Memory: off globally.");
 
-    await hooks.before_prompt_build(
+    await hooks.agent_turn_prepare(
       { prompt: "what wings should i order while global active memory is off?", messages: [] },
       {
         agentId: "main",
@@ -379,7 +381,7 @@ describe("active-memory plugin", () => {
       },
     });
 
-    await hooks.before_prompt_build(
+    await hooks.agent_turn_prepare(
       { prompt: "what wings should i order after global active memory is back on?", messages: [] },
       {
         agentId: "main",
@@ -392,7 +394,7 @@ describe("active-memory plugin", () => {
     expect(runEmbeddedPiAgent).toHaveBeenCalledTimes(1);
   });
 
-  it("uses live runtime config for before_prompt_build enablement", async () => {
+  it("uses live runtime config for agent_turn_prepare enablement", async () => {
     configFile = {
       plugins: {
         entries: {
@@ -407,7 +409,7 @@ describe("active-memory plugin", () => {
       },
     };
 
-    const result = await hooks.before_prompt_build(
+    const result = await hooks.agent_turn_prepare(
       { prompt: "what wings should i order after a live config disable?", messages: [] },
       {
         agentId: "main",
@@ -428,7 +430,7 @@ describe("active-memory plugin", () => {
       },
     };
 
-    const result = await hooks.before_prompt_build(
+    const result = await hooks.agent_turn_prepare(
       { prompt: "what wings should i order after active memory is removed?", messages: [] },
       {
         agentId: "main",
@@ -443,7 +445,7 @@ describe("active-memory plugin", () => {
   });
 
   it("does not run for agents that are not explicitly targeted", async () => {
-    const result = await hooks.before_prompt_build(
+    const result = await hooks.agent_turn_prepare(
       { prompt: "what wings should i order?", messages: [] },
       {
         agentId: "support",
@@ -458,7 +460,7 @@ describe("active-memory plugin", () => {
   });
 
   it("does not rewrite session state for skipped turns with no active-memory entry to clear", async () => {
-    const result = await hooks.before_prompt_build(
+    const result = await hooks.agent_turn_prepare(
       { prompt: "what wings should i order?", messages: [] },
       {
         agentId: "support",
@@ -473,7 +475,7 @@ describe("active-memory plugin", () => {
   });
 
   it("does not run for non-interactive contexts", async () => {
-    const result = await hooks.before_prompt_build(
+    const result = await hooks.agent_turn_prepare(
       { prompt: "what wings should i order?", messages: [] },
       {
         agentId: "main",
@@ -488,7 +490,7 @@ describe("active-memory plugin", () => {
   });
 
   it("defaults to direct-style sessions only", async () => {
-    const result = await hooks.before_prompt_build(
+    const result = await hooks.agent_turn_prepare(
       { prompt: "what wings should we order?", messages: [] },
       {
         agentId: "main",
@@ -504,7 +506,7 @@ describe("active-memory plugin", () => {
   });
 
   it("treats non-webchat main sessions as direct chats under the default dmScope", async () => {
-    const result = await hooks.before_prompt_build(
+    const result = await hooks.agent_turn_prepare(
       { prompt: "what wings should i order?", messages: [] },
       {
         agentId: "main",
@@ -535,7 +537,7 @@ describe("active-memory plugin", () => {
       session: { mainKey: "home" },
     };
 
-    const result = await hooks.before_prompt_build(
+    const result = await hooks.agent_turn_prepare(
       { prompt: "what wings should i order?", messages: [] },
       {
         agentId: "main",
@@ -561,7 +563,7 @@ describe("active-memory plugin", () => {
     };
     plugin.register(api as unknown as OpenClawPluginApi);
 
-    const result = await hooks.before_prompt_build(
+    const result = await hooks.agent_turn_prepare(
       { prompt: "what wings should we order?", messages: [] },
       {
         agentId: "main",
@@ -587,7 +589,7 @@ describe("active-memory plugin", () => {
     };
     plugin.register(api as unknown as OpenClawPluginApi);
 
-    const result = await hooks.before_prompt_build(
+    const result = await hooks.agent_turn_prepare(
       { prompt: "what should i work on next?", messages: [] },
       {
         agentId: "main",
@@ -611,7 +613,7 @@ describe("active-memory plugin", () => {
     };
     plugin.register(api as unknown as OpenClawPluginApi);
 
-    const result = await hooks.before_prompt_build(
+    const result = await hooks.agent_turn_prepare(
       { prompt: "what should i work on next?", messages: [] },
       {
         agentId: "main",
@@ -636,7 +638,7 @@ describe("active-memory plugin", () => {
     };
     plugin.register(api as unknown as OpenClawPluginApi);
 
-    const result = await hooks.before_prompt_build(
+    const result = await hooks.agent_turn_prepare(
       { prompt: "hi", messages: [] },
       {
         agentId: "main",
@@ -659,7 +661,7 @@ describe("active-memory plugin", () => {
     };
     plugin.register(api as unknown as OpenClawPluginApi);
 
-    const result = await hooks.before_prompt_build(
+    const result = await hooks.agent_turn_prepare(
       { prompt: "hi", messages: [] },
       {
         agentId: "main",
@@ -686,7 +688,7 @@ describe("active-memory plugin", () => {
     };
     plugin.register(api as unknown as OpenClawPluginApi);
 
-    const result = await hooks.before_prompt_build(
+    const result = await hooks.agent_turn_prepare(
       { prompt: "hi", messages: [] },
       {
         agentId: "main",
@@ -709,7 +711,7 @@ describe("active-memory plugin", () => {
     };
     plugin.register(api as unknown as OpenClawPluginApi);
 
-    const result = await hooks.before_prompt_build(
+    const result = await hooks.agent_turn_prepare(
       { prompt: "hi", messages: [] },
       {
         agentId: "main",
@@ -734,7 +736,7 @@ describe("active-memory plugin", () => {
 
     // The default main session key (agent:main:main) exposes no chat id; the
     // allowlist must not accidentally match it.
-    const result = await hooks.before_prompt_build(
+    const result = await hooks.agent_turn_prepare(
       { prompt: "hi", messages: [] },
       {
         agentId: "main",
@@ -761,7 +763,7 @@ describe("active-memory plugin", () => {
     };
     plugin.register(api as unknown as OpenClawPluginApi);
 
-    const result = await hooks.before_prompt_build(
+    const result = await hooks.agent_turn_prepare(
       { prompt: "hi", messages: [] },
       {
         agentId: "main",
@@ -788,7 +790,7 @@ describe("active-memory plugin", () => {
     };
     plugin.register(api as unknown as OpenClawPluginApi);
 
-    const result = await hooks.before_prompt_build(
+    const result = await hooks.agent_turn_prepare(
       { prompt: "hi", messages: [] },
       {
         agentId: "main",
@@ -812,7 +814,7 @@ describe("active-memory plugin", () => {
     };
     plugin.register(api as unknown as OpenClawPluginApi);
 
-    const result = await hooks.before_prompt_build(
+    const result = await hooks.agent_turn_prepare(
       { prompt: "hi", messages: [] },
       {
         agentId: "main",
@@ -837,7 +839,7 @@ describe("active-memory plugin", () => {
     };
     plugin.register(api as unknown as OpenClawPluginApi);
 
-    const result = await hooks.before_prompt_build(
+    const result = await hooks.agent_turn_prepare(
       { prompt: "hi", messages: [] },
       {
         agentId: "main",
@@ -864,7 +866,7 @@ describe("active-memory plugin", () => {
     };
     plugin.register(api as unknown as OpenClawPluginApi);
 
-    const result = await hooks.before_prompt_build(
+    const result = await hooks.agent_turn_prepare(
       { prompt: "hi", messages: [] },
       {
         agentId: "main",
@@ -889,7 +891,7 @@ describe("active-memory plugin", () => {
     };
     plugin.register(api as unknown as OpenClawPluginApi);
 
-    const result = await hooks.before_prompt_build(
+    const result = await hooks.agent_turn_prepare(
       { prompt: "hi", messages: [] },
       {
         agentId: "main",
@@ -905,7 +907,7 @@ describe("active-memory plugin", () => {
   });
 
   it("injects system context on a successful recall hit", async () => {
-    const result = await hooks.before_prompt_build(
+    const result = await hooks.agent_turn_prepare(
       {
         prompt: "what wings should i order?",
         messages: [
@@ -974,7 +976,7 @@ describe("active-memory plugin", () => {
     };
     plugin.register(api as unknown as OpenClawPluginApi);
 
-    await hooks.before_prompt_build(
+    await hooks.agent_turn_prepare(
       {
         prompt: "what wings should i order? inherit-qmd-mode-check",
         messages: [],
@@ -1011,7 +1013,7 @@ describe("active-memory plugin", () => {
   });
 
   it("frames the blocking memory subagent as a memory search agent for another model", async () => {
-    await hooks.before_prompt_build(
+    await hooks.agent_turn_prepare(
       {
         prompt: "What is my favorite food? strict-style-check",
         messages: [],
@@ -1074,7 +1076,7 @@ describe("active-memory plugin", () => {
     };
     plugin.register(api as unknown as OpenClawPluginApi);
 
-    await hooks.before_prompt_build(
+    await hooks.agent_turn_prepare(
       {
         prompt: "What is my favorite food? preference-style-check",
         messages: [],
@@ -1102,7 +1104,7 @@ describe("active-memory plugin", () => {
     };
     plugin.register(api as unknown as OpenClawPluginApi);
 
-    await hooks.before_prompt_build(
+    await hooks.agent_turn_prepare(
       {
         prompt: "What is my favorite food?",
         messages: [],
@@ -1123,7 +1125,7 @@ describe("active-memory plugin", () => {
   });
 
   it("keeps thinking off by default but allows an explicit thinking override", async () => {
-    await hooks.before_prompt_build(
+    await hooks.agent_turn_prepare(
       {
         prompt: "What is my favorite food? default-thinking-check",
         messages: [],
@@ -1147,7 +1149,7 @@ describe("active-memory plugin", () => {
     };
     plugin.register(api as unknown as OpenClawPluginApi);
 
-    await hooks.before_prompt_build(
+    await hooks.agent_turn_prepare(
       {
         prompt: "What is my favorite food? thinking-override-check",
         messages: [],
@@ -1173,7 +1175,7 @@ describe("active-memory plugin", () => {
     };
     plugin.register(api as unknown as OpenClawPluginApi);
 
-    await hooks.before_prompt_build(
+    await hooks.agent_turn_prepare(
       {
         prompt: "What is my favorite food? prompt-append-check",
         messages: [],
@@ -1202,7 +1204,7 @@ describe("active-memory plugin", () => {
     };
     plugin.register(api as unknown as OpenClawPluginApi);
 
-    await hooks.before_prompt_build(
+    await hooks.agent_turn_prepare(
       {
         prompt: "What is my favorite food? prompt-override-check",
         messages: [],
@@ -1229,7 +1231,7 @@ describe("active-memory plugin", () => {
       payloads: [{ text: "2024 trip to tokyo and 2% milk both matter here." }],
     });
 
-    const result = await hooks.before_prompt_build(
+    const result = await hooks.agent_turn_prepare(
       {
         prompt: "what should i remember from my 2024 trip and should i buy 2% milk?",
         messages: [],
@@ -1252,7 +1254,7 @@ describe("active-memory plugin", () => {
   });
 
   it("preserves canonical parent session scope in the blocking memory subagent session key", async () => {
-    await hooks.before_prompt_build(
+    await hooks.agent_turn_prepare(
       { prompt: "what should i grab on the way?", messages: [] },
       {
         agentId: "main",
@@ -1274,7 +1276,7 @@ describe("active-memory plugin", () => {
     };
     plugin.register(api as unknown as OpenClawPluginApi);
 
-    await hooks.before_prompt_build(
+    await hooks.agent_turn_prepare(
       { prompt: "what wings should i order? temp transcript", messages: [] },
       {
         agentId: "main",
@@ -1323,7 +1325,7 @@ describe("active-memory plugin", () => {
     };
     plugin.register(api as unknown as OpenClawPluginApi);
 
-    await hooks.before_prompt_build(
+    await hooks.agent_turn_prepare(
       { prompt: "what wings should i order? bare model default", messages: [] },
       {
         agentId: "main",
@@ -1347,7 +1349,7 @@ describe("active-memory plugin", () => {
     };
     plugin.register(api as unknown as OpenClawPluginApi);
 
-    const result = await hooks.before_prompt_build(
+    const result = await hooks.agent_turn_prepare(
       { prompt: "what wings should i order? no fallback", messages: [] },
       {
         agentId: "main",
@@ -1370,7 +1372,7 @@ describe("active-memory plugin", () => {
     };
     plugin.register(api as unknown as OpenClawPluginApi);
 
-    await hooks.before_prompt_build(
+    await hooks.agent_turn_prepare(
       { prompt: "what wings should i order? custom fallback", messages: [] },
       {
         agentId: "main",
@@ -1413,7 +1415,7 @@ describe("active-memory plugin", () => {
     };
     plugin.register(api as unknown as OpenClawPluginApi);
 
-    const result = await hooks.before_prompt_build(
+    const result = await hooks.agent_turn_prepare(
       { prompt: "what wings should i order? built-in fallback", messages: [] },
       {
         agentId: "main",
@@ -1441,6 +1443,18 @@ describe("active-memory plugin", () => {
             configuredMode: "search",
             effectiveMode: "query",
             fallback: "unsupported-search-flags",
+            backendUsed: "qmd",
+            managerOpenMs: 42,
+            qmdSearchTimeoutMs: 2500,
+            managerInitMs: 101,
+            waitForPendingUpdateMs: 0,
+            syncBeforeSearchMs: 0,
+            mcporterDaemonStartMs: 2,
+            mcporterCallMs: 97,
+            collectionCount: 1,
+            searchMode: "search",
+            toolName: "qmd.query",
+            timeoutSource: "mcporter-call",
             searchMs: 2590,
             hits: 3,
           },
@@ -1449,7 +1463,7 @@ describe("active-memory plugin", () => {
       };
     });
 
-    await hooks.before_prompt_build(
+    await hooks.agent_turn_prepare(
       {
         prompt: "what wings should i order? debug telemetry",
         messages: [],
@@ -1474,7 +1488,7 @@ describe("active-memory plugin", () => {
         lines: expect.arrayContaining([
           expect.stringContaining("🧩 Active Memory: status=ok"),
           expect.stringContaining(
-            "🔎 Active Memory Debug: backend=qmd configuredMode=search effectiveMode=query fallback=unsupported-search-flags searchMs=2590 hits=3 | User prefers lemon pepper wings, and blue cheese still wins.",
+            "🔎 Active Memory Debug: backend=qmd configuredMode=search effectiveMode=query fallback=unsupported-search-flags backendUsed=qmd managerOpenMs=42 qmdSearchTimeoutMs=2500 managerInitMs=101 waitForPendingUpdateMs=0 syncBeforeSearchMs=0 mcporterDaemonStartMs=2 mcporterCallMs=97 collectionCount=1 searchMode=search toolName=qmd.query timeoutSource=mcporter-call searchMs=2590 hits=3 | User prefers lemon pepper wings, and blue cheese still wins.",
           ),
         ]),
       },
@@ -1506,7 +1520,7 @@ describe("active-memory plugin", () => {
       return { payloads: [{ text: "wings are fine." }] };
     });
 
-    await hooks.before_prompt_build(
+    await hooks.agent_turn_prepare(
       { prompt: "debug transcript bug", messages: [] },
       { agentId: "main", trigger: "user", sessionKey, messageProvider: "webchat" },
     );
@@ -1549,7 +1563,7 @@ describe("active-memory plugin", () => {
       payloads: [{ text: "NONE" }],
     });
 
-    await hooks.before_prompt_build(
+    await hooks.agent_turn_prepare(
       { prompt: "what's up with you?", messages: [] },
       { agentId: "main", trigger: "user", sessionKey, messageProvider: "webchat" },
     );
@@ -1589,7 +1603,7 @@ describe("active-memory plugin", () => {
       payloads: [{ text: "NONE" }],
     });
 
-    const result = await hooks.before_prompt_build(
+    const result = await hooks.agent_turn_prepare(
       { prompt: "fair, okay gonna do them by throwing them in the garbage", messages: [] },
       {
         agentId: "main",
@@ -1639,7 +1653,7 @@ describe("active-memory plugin", () => {
       return await new Promise<never>(() => {});
     });
 
-    const result = await hooks.before_prompt_build(
+    const result = await hooks.agent_turn_prepare(
       { prompt: "what wings should i order? timeout partial", messages: [] },
       { agentId: "main", trigger: "user", sessionKey, messageProvider: "webchat" },
     );
@@ -1700,7 +1714,7 @@ describe("active-memory plugin", () => {
       },
     );
 
-    const result = await hooks.before_prompt_build(
+    const result = await hooks.agent_turn_prepare(
       { prompt: "what wings should i order? timeout partial temp", messages: [] },
       { agentId: "main", trigger: "user", sessionKey, messageProvider: "webchat" },
     );
@@ -1738,7 +1752,7 @@ describe("active-memory plugin", () => {
       return await new Promise<never>(() => {});
     });
 
-    const result = await hooks.before_prompt_build(
+    const result = await hooks.agent_turn_prepare(
       { prompt: "what wings should i order? empty timeout transcript", messages: [] },
       { agentId: "main", trigger: "user", sessionKey, messageProvider: "webchat" },
     );
@@ -1765,7 +1779,7 @@ describe("active-memory plugin", () => {
     };
     runEmbeddedPiAgent.mockImplementationOnce(async () => await new Promise<never>(() => {}));
 
-    const result = await hooks.before_prompt_build(
+    const result = await hooks.agent_turn_prepare(
       { prompt: "what wings should i order? missing timeout transcript", messages: [] },
       { agentId: "main", trigger: "user", sessionKey, messageProvider: "webchat" },
     );
@@ -1786,7 +1800,7 @@ describe("active-memory plugin", () => {
     plugin.register(api as unknown as OpenClawPluginApi);
     runEmbeddedPiAgent.mockImplementationOnce(async () => await new Promise<never>(() => {}));
 
-    const result = await hooks.before_prompt_build(
+    const result = await hooks.agent_turn_prepare(
       { prompt: "do you remember my flight preferences?", messages: [] },
       {
         agentId: "main",
@@ -1832,7 +1846,7 @@ describe("active-memory plugin", () => {
       },
     });
 
-    const result = await hooks.before_prompt_build(
+    const result = await hooks.agent_turn_prepare(
       { prompt: "what is my favorite food?", messages: [] },
       { agentId: "main", trigger: "user", sessionKey, messageProvider: "webchat" },
     );
@@ -1869,7 +1883,7 @@ describe("active-memory plugin", () => {
       },
     );
 
-    const result = await hooks.before_prompt_build(
+    const result = await hooks.agent_turn_prepare(
       { prompt: "do you remember my flight preferences?", messages: [] },
       { agentId: "main", trigger: "user", sessionKey, messageProvider: "webchat" },
     );
@@ -1913,7 +1927,7 @@ describe("active-memory plugin", () => {
       },
     );
 
-    const result = await hooks.before_prompt_build(
+    const result = await hooks.agent_turn_prepare(
       { prompt: "what wings should i order? abort partial", messages: [] },
       { agentId: "main", trigger: "user", sessionKey, messageProvider: "webchat" },
     );
@@ -1954,7 +1968,7 @@ describe("active-memory plugin", () => {
       throw new Error("synthetic failure");
     });
 
-    const result = await hooks.before_prompt_build(
+    const result = await hooks.agent_turn_prepare(
       { prompt: "what wings should i order? generic error", messages: [] },
       { agentId: "main", trigger: "user", sessionKey, messageProvider: "webchat" },
     );
@@ -2100,7 +2114,7 @@ describe("active-memory plugin", () => {
       payloads: [{ text: "NONE" }],
     });
 
-    await hooks.before_prompt_build(
+    await hooks.agent_turn_prepare(
       { prompt: "what wings should i order? empty cache", messages: [] },
       {
         agentId: "main",
@@ -2109,7 +2123,7 @@ describe("active-memory plugin", () => {
         messageProvider: "webchat",
       },
     );
-    await hooks.before_prompt_build(
+    await hooks.agent_turn_prepare(
       { prompt: "what wings should i order? empty cache", messages: [] },
       {
         agentId: "main",
@@ -2177,7 +2191,7 @@ describe("active-memory plugin", () => {
       });
     });
 
-    await hooks.before_prompt_build(
+    await hooks.agent_turn_prepare(
       { prompt: "what wings should i order? timeout test", messages: [] },
       {
         agentId: "main",
@@ -2186,7 +2200,7 @@ describe("active-memory plugin", () => {
         messageProvider: "webchat",
       },
     );
-    await hooks.before_prompt_build(
+    await hooks.agent_turn_prepare(
       { prompt: "what wings should i order? timeout test", messages: [] },
       {
         agentId: "main",
@@ -2211,7 +2225,7 @@ describe("active-memory plugin", () => {
     };
     plugin.register(api as unknown as OpenClawPluginApi);
 
-    await hooks.before_prompt_build(
+    await hooks.agent_turn_prepare(
       { prompt: "what wings should i order? session id cache", messages: [] },
       {
         agentId: "main",
@@ -2220,7 +2234,7 @@ describe("active-memory plugin", () => {
         messageProvider: "webchat",
       },
     );
-    await hooks.before_prompt_build(
+    await hooks.agent_turn_prepare(
       { prompt: "what wings should i order? session id cache", messages: [] },
       {
         agentId: "main",
@@ -2254,7 +2268,7 @@ describe("active-memory plugin", () => {
       };
     });
 
-    const result = await hooks.before_prompt_build(
+    const result = await hooks.agent_turn_prepare(
       { prompt: "what wings should i order? late payload timeout", messages: [] },
       {
         agentId: "main",
@@ -2293,7 +2307,7 @@ describe("active-memory plugin", () => {
       return { payloads: [{ text: "remember the ramen place" }] };
     });
 
-    const result = await hooks.before_prompt_build(
+    const result = await hooks.agent_turn_prepare(
       { prompt: "what wings should i order? setup grace", messages: [] },
       {
         agentId: "main",
@@ -2329,7 +2343,7 @@ describe("active-memory plugin", () => {
     );
 
     const startedAt = Date.now();
-    const result = await hooks.before_prompt_build(
+    const result = await hooks.agent_turn_prepare(
       { prompt: "what wings should i order? hard deadline test", messages: [] },
       {
         agentId: "main",
@@ -2351,7 +2365,7 @@ describe("active-memory plugin", () => {
   });
 
   it("returns undefined instead of throwing when an unexpected error escapes prompt building", async () => {
-    const result = await hooks.before_prompt_build(
+    const result = await hooks.agent_turn_prepare(
       { prompt: "what should i eat? escape test", messages: undefined as never },
       {
         agentId: "main",
@@ -2365,7 +2379,7 @@ describe("active-memory plugin", () => {
     const warnLines = vi
       .mocked(api.logger.warn)
       .mock.calls.map((call: unknown[]) => String(call[0]));
-    expect(warnLines.some((line: string) => line.includes("before_prompt_build"))).toBe(true);
+    expect(warnLines.some((line: string) => line.includes("agent_turn_prepare"))).toBe(true);
   });
 
   it("honors configured timeoutMs values above the former 60 000 ms ceiling", async () => {
@@ -2376,7 +2390,7 @@ describe("active-memory plugin", () => {
     };
     plugin.register(api as unknown as OpenClawPluginApi);
 
-    await hooks.before_prompt_build(
+    await hooks.agent_turn_prepare(
       { prompt: "what wings should i order? high timeout", messages: [] },
       {
         agentId: "main",
@@ -2398,7 +2412,7 @@ describe("active-memory plugin", () => {
     };
     plugin.register(api as unknown as OpenClawPluginApi);
 
-    await hooks.before_prompt_build(
+    await hooks.agent_turn_prepare(
       { prompt: "what wings should i order? capped timeout", messages: [] },
       {
         agentId: "main",
@@ -2419,7 +2433,7 @@ describe("active-memory plugin", () => {
     };
     plugin.register(api as unknown as OpenClawPluginApi);
 
-    await hooks.before_prompt_build(
+    await hooks.agent_turn_prepare(
       { prompt: "what wings should i order? log sanitization", messages: [] },
       {
         agentId: "main",
@@ -2454,7 +2468,7 @@ describe("active-memory plugin", () => {
     plugin.register(api as unknown as OpenClawPluginApi);
     const hugeSession = `agent:main:${"x".repeat(500)}`;
 
-    await hooks.before_prompt_build(
+    await hooks.agent_turn_prepare(
       { prompt: "what wings should i order? long log value", messages: [] },
       {
         agentId: "main",
@@ -2480,7 +2494,7 @@ describe("active-memory plugin", () => {
       channel: "telegram",
     };
 
-    await hooks.before_prompt_build(
+    await hooks.agent_turn_prepare(
       { prompt: "what wings should i order? session id only", messages: [] },
       {
         agentId: "main",
@@ -2511,7 +2525,7 @@ describe("active-memory plugin", () => {
       updatedAt: 25,
     };
 
-    const result = await hooks.before_prompt_build(
+    const result = await hooks.agent_turn_prepare(
       { prompt: "what wings should i order? session id only telegram", messages: [] },
       {
         agentId: "main",
@@ -2553,7 +2567,7 @@ describe("active-memory plugin", () => {
       };
     });
 
-    await hooks.before_prompt_build(
+    await hooks.agent_turn_prepare(
       { prompt: "what should i eat tonight?", messages: [] },
       {
         agentId: "main",
@@ -2583,7 +2597,7 @@ describe("active-memory plugin", () => {
       channel: "telegram",
     };
 
-    await hooks.before_prompt_build(
+    await hooks.agent_turn_prepare(
       { prompt: "what wings should i order? wrapper channel hint", messages: [] },
       {
         agentId: "main",
@@ -2609,7 +2623,7 @@ describe("active-memory plugin", () => {
       },
     };
 
-    await hooks.before_prompt_build(
+    await hooks.agent_turn_prepare(
       { prompt: "what wings should i order? explicit channel hint", messages: [] },
       {
         agentId: "main",
@@ -2635,7 +2649,7 @@ describe("active-memory plugin", () => {
       },
     };
 
-    await hooks.before_prompt_build(
+    await hooks.agent_turn_prepare(
       { prompt: "what wings should i order? direct explicit channel", messages: [] },
       {
         agentId: "main",
@@ -2665,7 +2679,7 @@ describe("active-memory plugin", () => {
       ],
     };
 
-    const result = await hooks.before_prompt_build(
+    const result = await hooks.agent_turn_prepare(
       { prompt: "what wings should i order?", messages: [] },
       { trigger: "heartbeat", sessionKey, messageProvider: "webchat" },
     );
@@ -2697,7 +2711,7 @@ describe("active-memory plugin", () => {
     };
     plugin.register(api as unknown as OpenClawPluginApi);
 
-    await hooks.before_prompt_build(
+    await hooks.agent_turn_prepare(
       {
         prompt: "what should i grab on the way?",
         messages: [
@@ -2725,7 +2739,7 @@ describe("active-memory plugin", () => {
     };
     plugin.register(api as unknown as OpenClawPluginApi);
 
-    await hooks.before_prompt_build(
+    await hooks.agent_turn_prepare(
       {
         prompt: "what should i grab on the way?",
         messages: [
@@ -2756,7 +2770,7 @@ describe("active-memory plugin", () => {
     };
     plugin.register(api as unknown as OpenClawPluginApi);
 
-    await hooks.before_prompt_build(
+    await hooks.agent_turn_prepare(
       {
         prompt: "what should i grab on the way?",
         messages: [
@@ -2810,7 +2824,7 @@ describe("active-memory plugin", () => {
     };
     plugin.register(api as unknown as OpenClawPluginApi);
 
-    await hooks.before_prompt_build(
+    await hooks.agent_turn_prepare(
       {
         prompt: "what should i grab on the way?",
         messages: [
@@ -2852,7 +2866,7 @@ describe("active-memory plugin", () => {
     };
     plugin.register(api as unknown as OpenClawPluginApi);
 
-    await hooks.before_prompt_build(
+    await hooks.agent_turn_prepare(
       {
         prompt: "what should i grab on the way?",
         messages: [
@@ -2885,7 +2899,7 @@ describe("active-memory plugin", () => {
     };
     plugin.register(api as unknown as OpenClawPluginApi);
 
-    await hooks.before_prompt_build(
+    await hooks.agent_turn_prepare(
       {
         prompt: "what should i remember?",
         messages: [
@@ -2922,7 +2936,7 @@ describe("active-memory plugin", () => {
       payloads: [{ text: "User prefers aisle seats and extra buffer on connections." }],
     });
 
-    const result = await hooks.before_prompt_build(
+    const result = await hooks.agent_turn_prepare(
       { prompt: "u remember my flight preferences", messages: [] },
       {
         agentId: "main",
@@ -2954,7 +2968,7 @@ describe("active-memory plugin", () => {
       ],
     });
 
-    const result = await hooks.before_prompt_build(
+    const result = await hooks.agent_turn_prepare(
       { prompt: "what wings should i order? word-boundary-truncation-40", messages: [] },
       {
         agentId: "main",
@@ -2981,7 +2995,7 @@ describe("active-memory plugin", () => {
     };
     plugin.register(api as unknown as OpenClawPluginApi);
 
-    await hooks.before_prompt_build(
+    await hooks.agent_turn_prepare(
       { prompt: "what wings should i order? prompt-count-check", messages: [] },
       {
         agentId: "main",
@@ -3002,7 +3016,7 @@ describe("active-memory plugin", () => {
       .mockResolvedValue("/tmp/openclaw-active-memory-temp");
     const rmSpy = vi.spyOn(fs, "rm").mockResolvedValue(undefined);
 
-    await hooks.before_prompt_build(
+    await hooks.agent_turn_prepare(
       { prompt: "what wings should i order? temp transcript path", messages: [] },
       {
         agentId: "main",
@@ -3035,7 +3049,7 @@ describe("active-memory plugin", () => {
     const rmSpy = vi.spyOn(fs, "rm").mockResolvedValue(undefined);
 
     const sessionKey = "agent:main:persist-transcript";
-    await hooks.before_prompt_build(
+    await hooks.agent_turn_prepare(
       { prompt: "what wings should i order? persist transcript", messages: [] },
       { agentId: "main", trigger: "user", sessionKey, messageProvider: "webchat" },
     );
@@ -3076,7 +3090,7 @@ describe("active-memory plugin", () => {
     plugin.register(api as unknown as OpenClawPluginApi);
     const mkdirSpy = vi.spyOn(fs, "mkdir").mockResolvedValue(undefined);
 
-    await hooks.before_prompt_build(
+    await hooks.agent_turn_prepare(
       { prompt: "what wings should i order? unsafe transcript dir", messages: [] },
       {
         agentId: "main",
@@ -3113,7 +3127,7 @@ describe("active-memory plugin", () => {
     plugin.register(api as unknown as OpenClawPluginApi);
     const mkdirSpy = vi.spyOn(fs, "mkdir").mockResolvedValue(undefined);
 
-    await hooks.before_prompt_build(
+    await hooks.agent_turn_prepare(
       { prompt: "what wings should i order? support agent transcript", messages: [] },
       {
         agentId: "support/agent",
@@ -3150,7 +3164,7 @@ describe("active-memory plugin", () => {
       payloads: [{ text: "- spicy ramen\u001b[31m\n- fries\r\n- blue cheese\t" }],
     });
 
-    await hooks.before_prompt_build(
+    await hooks.agent_turn_prepare(
       { prompt: "what should i order?", messages: [] },
       { agentId: "main", trigger: "user", sessionKey, messageProvider: "webchat" },
     );
@@ -3225,7 +3239,7 @@ describe("active-memory plugin", () => {
     runEmbeddedPiAgent.mockImplementation(async () => await new Promise<never>(() => {}));
 
     // First two calls should actually attempt the subagent (and timeout).
-    await hooks.before_prompt_build(
+    await hooks.agent_turn_prepare(
       { prompt: "circuit breaker test 1", messages: [] },
       {
         agentId: "main",
@@ -3234,7 +3248,7 @@ describe("active-memory plugin", () => {
         messageProvider: "webchat",
       },
     );
-    await hooks.before_prompt_build(
+    await hooks.agent_turn_prepare(
       { prompt: "circuit breaker test 2", messages: [] },
       {
         agentId: "main",
@@ -3246,7 +3260,7 @@ describe("active-memory plugin", () => {
     expect(runEmbeddedPiAgent).toHaveBeenCalledTimes(2);
 
     // Third call should be skipped by the circuit breaker.
-    await hooks.before_prompt_build(
+    await hooks.agent_turn_prepare(
       { prompt: "circuit breaker test 3", messages: [] },
       {
         agentId: "main",
@@ -3278,7 +3292,7 @@ describe("active-memory plugin", () => {
 
     // First call: timeout (trips the breaker with max=1).
     runEmbeddedPiAgent.mockImplementationOnce(async () => await new Promise<never>(() => {}));
-    await hooks.before_prompt_build(
+    await hooks.agent_turn_prepare(
       { prompt: "cb reset test timeout", messages: [] },
       {
         agentId: "main",
@@ -3290,7 +3304,7 @@ describe("active-memory plugin", () => {
     expect(runEmbeddedPiAgent).toHaveBeenCalledTimes(1);
 
     // Second call should be skipped by circuit breaker.
-    await hooks.before_prompt_build(
+    await hooks.agent_turn_prepare(
       { prompt: "cb reset test skipped", messages: [] },
       {
         agentId: "main",
@@ -3312,7 +3326,7 @@ describe("active-memory plugin", () => {
     runEmbeddedPiAgent.mockImplementationOnce(async () => ({
       payloads: [{ text: "- lemon pepper wings" }],
     }));
-    await hooks.before_prompt_build(
+    await hooks.agent_turn_prepare(
       { prompt: "cb reset test success", messages: [] },
       {
         agentId: "main",
@@ -3327,7 +3341,7 @@ describe("active-memory plugin", () => {
     runEmbeddedPiAgent.mockImplementationOnce(async () => ({
       payloads: [{ text: "- buffalo wings" }],
     }));
-    await hooks.before_prompt_build(
+    await hooks.agent_turn_prepare(
       { prompt: "cb reset test still ok", messages: [] },
       {
         agentId: "main",

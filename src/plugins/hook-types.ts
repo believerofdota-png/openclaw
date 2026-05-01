@@ -940,5 +940,10 @@ export type PluginHookRegistration<K extends PluginHookName = PluginHookName> = 
   handler: PluginHookHandlerMap[K];
   priority?: number;
   timeoutMs?: number;
+  /**
+   * Internal runner hint for hooks that can begin before normal prompt-build
+   * assembly and then merge at the regular hook merge point.
+   */
+  eager?: boolean;
   source: string;
 };

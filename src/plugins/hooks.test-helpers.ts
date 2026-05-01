@@ -79,6 +79,7 @@ export function addTestHook(params: {
   handler: PluginHookRegistration["handler"];
   priority?: number;
   timeoutMs?: number;
+  eager?: boolean;
 }) {
   params.registry.typedHooks.push({
     pluginId: params.pluginId,
@@ -86,6 +87,7 @@ export function addTestHook(params: {
     handler: params.handler,
     priority: params.priority ?? 0,
     ...(params.timeoutMs !== undefined ? { timeoutMs: params.timeoutMs } : {}),
+    ...(params.eager === true ? { eager: true } : {}),
     source: "test",
   } as PluginHookRegistration);
 }
@@ -98,6 +100,7 @@ export function addTestHooks(
     handler: PluginHookRegistration["handler"];
     priority?: number;
     timeoutMs?: number;
+    eager?: boolean;
   }>,
 ) {
   for (const hook of hooks) {
@@ -108,6 +111,7 @@ export function addTestHooks(
       handler: hook.handler,
       ...(hook.priority !== undefined ? { priority: hook.priority } : {}),
       ...(hook.timeoutMs !== undefined ? { timeoutMs: hook.timeoutMs } : {}),
+      ...(hook.eager === true ? { eager: true } : {}),
     });
   }
 }

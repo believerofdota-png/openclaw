@@ -380,6 +380,119 @@ describe("getMemorySearchManager caching", () => {
     expect(checkQmdBinaryAvailability).toHaveBeenCalledTimes(1);
   });
 
+  it("uses builtin fallback quickly for active-memory when qmd manager creation is cold", async () => {
+    const agentId = "active-memory-cold-qmd";
+    const cfg = createQmdCfg(agentId);
+    const createGate = createDeferred<QmdManagerInstance>();
+    createQmdManagerMock.mockImplementationOnce(async () => await createGate.promise);
+
+    const result = await getMemorySearchManager({
+      cfg,
+      agentId,
+      sessionKey: `agent:${agentId}:discord:channel:123:active-memory:abc`,
+      activeMemoryQmdOpenTimeoutMs: 1,
+    });
+    const manager = requireManager(result);
+    const debug: unknown[] = [];
+    const searchResults = await manager.search("hello", {
+      onDebug: (entry) => debug.push(entry),
+    });
+
+    expect(searchResults).toHaveLength(1);
+    expect(createQmdManagerMock).toHaveBeenCalledTimes(1);
+    expect(mockMemoryIndexGet).toHaveBeenCalled();
+    expect(debug.at(-1)).toMatchObject({
+      backend: "builtin",
+      backendUsed: "builtin",
+      fallback: "qmd-open-timeout",
+    });
+
+    createGate.resolve(mockPrimary as unknown as QmdManagerInstance);
+    await createGate.promise;
+  });
+
+  it("lets active-memory reuse a pending qmd warmup after falling back", async () => {
+    const agentId = "active-memory-pending-qmd";
+    const cfg = createQmdCfg(agentId);
+    const createGate = createDeferred<QmdManagerInstance>();
+    createQmdManagerMock.mockImplementationOnce(async () => await createGate.promise);
+
+    const first = await getMemorySearchManager({
+      cfg,
+      agentId,
+      sessionKey: `agent:${agentId}:discord:channel:123:active-memory:first`,
+      activeMemoryQmdOpenTimeoutMs: 1,
+    });
+    const second = await getMemorySearchManager({
+      cfg,
+      agentId,
+      sessionKey: `agent:${agentId}:discord:channel:123:active-memory:second`,
+      activeMemoryQmdOpenTimeoutMs: 1,
+    });
+
+    expect(requireManager(first).status()).toMatchObject({
+      backend: "builtin",
+      fallback: { from: "qmd", reason: "qmd-open-timeout" },
+    });
+    expect(requireManager(second).status()).toMatchObject({
+      backend: "builtin",
+      fallback: { from: "qmd", reason: "qmd-open-timeout" },
+    });
+    expect(createQmdManagerMock).toHaveBeenCalledTimes(1);
+
+    createGate.resolve(mockPrimary as unknown as QmdManagerInstance);
+    await createGate.promise;
+
+    const warmed = await getMemorySearchManager({ cfg, agentId });
+    expect(requireManager(warmed).status()).toMatchObject({ backend: "qmd" });
+    expect(createQmdManagerMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("uses cached qmd immediately for active-memory sessions", async () => {
+    const agentId = "active-memory-cached-qmd";
+    const cfg = createQmdCfg(agentId);
+
+    const first = await getMemorySearchManager({ cfg, agentId });
+    const second = await getMemorySearchManager({
+      cfg,
+      agentId,
+      sessionKey: `agent:${agentId}:discord:channel:123:active-memory:abc`,
+      activeMemoryQmdOpenTimeoutMs: 1,
+    });
+
+    expect(second.manager).toBe(first.manager);
+    expect(createQmdManagerMock).toHaveBeenCalledTimes(1);
+    expect(mockMemoryIndexGet).not.toHaveBeenCalled();
+  });
+
+  it("falls back to builtin when active-memory qmd search times out", async () => {
+    const agentId = "active-memory-qmd-search-timeout";
+    const cfg = createQmdCfg(agentId);
+    mockPrimary.search.mockRejectedValueOnce(new Error("mcporter/qmd timed out after 2500ms"));
+    const result = await getMemorySearchManager({
+      cfg,
+      agentId,
+      sessionKey: `agent:${agentId}:discord:channel:123:active-memory:abc`,
+    });
+    const manager = requireManager(result);
+    const debug: unknown[] = [];
+
+    const searchResults = await manager.search("hello", {
+      sessionKey: `agent:${agentId}:discord:channel:123:active-memory:abc`,
+      timeoutMs: 2_500,
+      onDebug: (entry) => debug.push(entry),
+    });
+
+    expect(searchResults).toHaveLength(1);
+    expect(fallbackSearch).toHaveBeenCalledTimes(1);
+    expect(debug.at(-1)).toMatchObject({
+      backend: "builtin",
+      backendUsed: "builtin",
+      fallback: "qmd-search-timeout",
+      qmdSearchTimeoutMs: 2_500,
+    });
+  });
+
   it("reuses cached full qmd manager across normalized agent ids", async () => {
     const cfg = createQmdCfg("Main-Agent");
 

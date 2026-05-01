@@ -183,6 +183,7 @@ const DEFAULT_MODIFYING_HOOK_TIMEOUT_MS_BY_HOOK: Partial<Record<PluginHookName, 
 };
 
 type ModifyingHookPolicy<K extends PluginHookName, TResult> = {
+  eager?: boolean;
   mergeResults?: (
     accumulated: TResult | undefined,
     next: TResult,
@@ -228,6 +229,16 @@ function getHooksForName<K extends PluginHookName>(
   return (registry.typedHooks as PluginHookRegistration<K>[])
     .filter((h) => h.hookName === hookName)
     .toSorted((a, b) => (b.priority ?? 0) - (a.priority ?? 0));
+}
+
+function getHooksForNameWithEagerMode<K extends PluginHookName>(
+  registry: HookRunnerRegistry,
+  hookName: K,
+  eager: boolean,
+): PluginHookRegistration<K>[] {
+  return getHooksForName(registry, hookName).filter((hook) =>
+    eager ? hook.eager === true : hook.eager !== true,
+  );
 }
 
 function getHooksForNameAndPlugin<K extends PluginHookName>(
@@ -503,12 +514,18 @@ export function createHookRunner(
     ctx: Parameters<NonNullable<PluginHookRegistration<K>["handler"]>>[1],
     policy: ModifyingHookPolicy<K, TResult> = {},
   ): Promise<TResult | undefined> {
-    const hooks = getHooksForName(registry, hookName);
+    const hooks =
+      policy.eager === undefined
+        ? getHooksForName(registry, hookName)
+        : getHooksForNameWithEagerMode(registry, hookName, policy.eager);
     if (hooks.length === 0) {
       return undefined;
     }
 
-    logger?.debug?.(`[hooks] running ${hookName} (${hooks.length} handlers, sequential)`);
+    const eagerLabel = policy.eager === true ? ", eager" : policy.eager === false ? ", normal" : "";
+    logger?.debug?.(
+      `[hooks] running ${hookName} (${hooks.length} handlers${eagerLabel}, sequential)`,
+    );
 
     let result: TResult | undefined;
 
@@ -718,7 +735,19 @@ export function createHookRunner(
       "agent_turn_prepare",
       event,
       ctx,
-      { mergeResults: mergeAgentTurnPrepare },
+      { eager: false, mergeResults: mergeAgentTurnPrepare },
+    );
+  }
+
+  async function runEagerAgentTurnPrepare(
+    event: PluginAgentTurnPrepareEvent,
+    ctx: PluginHookAgentContext,
+  ): Promise<PluginAgentTurnPrepareResult | undefined> {
+    return runModifyingHook<"agent_turn_prepare", PluginAgentTurnPrepareResult>(
+      "agent_turn_prepare",
+      event,
+      ctx,
+      { eager: true, mergeResults: mergeAgentTurnPrepare },
     );
   }
 
@@ -1345,6 +1374,10 @@ export function createHookRunner(
     return registry.typedHooks.some((h) => h.hookName === hookName);
   }
 
+  function hasEagerAgentTurnPrepareHooks(): boolean {
+    return getHooksForNameWithEagerMode(registry, "agent_turn_prepare", true).length > 0;
+  }
+
   /**
    * Get count of registered hooks for a given hook name.
    */
@@ -1356,6 +1389,8 @@ export function createHookRunner(
     // Agent hooks
     runBeforeModelResolve,
     runAgentTurnPrepare,
+    runEagerAgentTurnPrepare,
+    hasEagerAgentTurnPrepareHooks,
     runBeforePromptBuild,
     runBeforeAgentStart,
     runBeforeAgentReply,

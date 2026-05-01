@@ -2524,6 +2524,252 @@ describe("QmdMemoryManager", () => {
     await manager.close();
   });
 
+  it("uses direct lexical QMD search for Active Memory when vectors are not ready", async () => {
+    cfg = {
+      ...cfg,
+      memory: {
+        backend: "qmd",
+        qmd: {
+          includeDefaultMemory: false,
+          searchMode: "query",
+          update: { interval: "0s", debounceMs: 60_000, onBoot: false },
+          paths: [{ path: workspaceDir, pattern: "**/*.md", name: "workspace" }],
+          mcporter: { enabled: true, serverName: "qmd", startDaemon: false },
+        },
+      },
+    } as OpenClawConfig;
+
+    let directSearchArgs: string[] | undefined;
+    let mcporterCallCount = 0;
+    spawnMock.mockImplementation((cmd: string, args: string[]) => {
+      const child = createMockChild({ autoClose: false });
+      if (isMcporterCommand(cmd) && args[0] === "call") {
+        mcporterCallCount += 1;
+        emitAndClose(child, "stdout", JSON.stringify({ results: [] }));
+        return child;
+      }
+      if (args[0] === "search") {
+        directSearchArgs = args;
+        emitAndClose(child, "stdout", JSON.stringify({ results: [] }));
+        return child;
+      }
+      emitAndClose(child, "stdout", "[]");
+      return child;
+    });
+
+    const { manager } = await createManager();
+    const debug: unknown[] = [];
+    await manager.search("hello", {
+      sessionKey: "agent:main:slack:dm:u123:active-memory:abc",
+      onDebug: (entry) => debug.push(entry),
+    });
+
+    expect(mcporterCallCount).toBe(0);
+    expect(directSearchArgs).toEqual(
+      expect.arrayContaining(["search", "hello", "--json", "-n", "4", "-c", "workspace-main"]),
+    );
+    expect(debug.at(-1)).toMatchObject({
+      configuredMode: "query",
+      effectiveMode: "search",
+      fallback: "active-memory-vector-cold-lexical",
+      backendUsed: "qmd-direct-lexical",
+      searchMode: "search",
+      toolName: "qmd.search",
+    });
+    await manager.close();
+  });
+
+  it("does not wait for pending QMD sync before Active Memory search", async () => {
+    cfg = {
+      ...cfg,
+      agents: {
+        defaults: {
+          workspace: workspaceDir,
+          memorySearch: {
+            provider: "openai",
+            model: "mock-embed",
+            store: { path: path.join(workspaceDir, "index.sqlite"), vector: { enabled: false } },
+            sync: { watch: false, onSessionStart: false, onSearch: true },
+          },
+        },
+        list: [{ id: agentId, default: true, workspace: workspaceDir }],
+      },
+      memory: {
+        backend: "qmd",
+        qmd: {
+          includeDefaultMemory: false,
+          searchMode: "search",
+          update: { interval: "0s", debounceMs: 0, onBoot: false },
+          paths: [{ path: workspaceDir, pattern: "**/*.md", name: "workspace" }],
+        },
+      },
+    } as OpenClawConfig;
+
+    spawnMock.mockImplementation((_cmd: string, args: string[]) => {
+      const child = createMockChild({ autoClose: false });
+      if (args[0] === "search") {
+        emitAndClose(child, "stdout", "[]");
+        return child;
+      }
+      emitAndClose(child, "stdout", "[]");
+      return child;
+    });
+
+    const { manager } = await createManager({ mode: "full" });
+    (manager as unknown as { dirty: boolean; pendingUpdate: Promise<void> | null }).dirty = true;
+    (manager as unknown as { dirty: boolean; pendingUpdate: Promise<void> | null }).pendingUpdate =
+      new Promise(() => undefined);
+
+    const debug: unknown[] = [];
+    await expect(
+      manager.search("hello", {
+        sessionKey: "agent:main:slack:dm:u123:active-memory:abc",
+        onDebug: (entry) => debug.push(entry),
+      }),
+    ).resolves.toEqual([]);
+
+    (manager as unknown as { pendingUpdate: Promise<void> | null }).pendingUpdate = null;
+    expect(
+      spawnMock.mock.calls.some((call: unknown[]) => (call[1] as string[])[0] === "update"),
+    ).toBe(false);
+    expect(debug.at(-1)).toMatchObject({
+      syncBeforeSearchMs: 0,
+      waitForPendingUpdateMs: 0,
+    });
+    await manager.close();
+  });
+
+  it("classifies mcporter call timeouts in QMD debug for normal searches", async () => {
+    cfg = {
+      ...cfg,
+      memory: {
+        backend: "qmd",
+        qmd: {
+          includeDefaultMemory: false,
+          searchMode: "search",
+          update: { interval: "0s", debounceMs: 60_000, onBoot: false },
+          paths: [{ path: workspaceDir, pattern: "**/*.md", name: "workspace" }],
+          mcporter: { enabled: true, serverName: "qmd", startDaemon: false },
+        },
+      },
+    } as OpenClawConfig;
+
+    const { manager } = await createManager();
+    const managerWithPrivate = manager as object as {
+      runMcporter: (typeof manager)["runMcporter"];
+    };
+    vi.spyOn(managerWithPrivate, "runMcporter").mockRejectedValueOnce(
+      new Error("mcporter call qmd.query timed out after 2500ms"),
+    );
+    const debug: unknown[] = [];
+
+    await expect(
+      manager.search("hello", {
+        sessionKey: "agent:main:slack:dm:u123",
+        timeoutMs: 2_500,
+        onDebug: (entry) => debug.push(entry),
+      }),
+    ).rejects.toThrow("timed out after 2500ms");
+
+    expect(debug.at(-1)).toMatchObject({
+      timeoutSource: "mcporter-call",
+      qmdSearchTimeoutMs: 2500,
+      backendUsed: "qmd-mcporter",
+      toolName: "qmd.query",
+    });
+    await manager.close();
+  });
+
+  it("classifies direct lexical QMD timeouts in Active Memory debug", async () => {
+    cfg = {
+      ...cfg,
+      memory: {
+        backend: "qmd",
+        qmd: {
+          includeDefaultMemory: false,
+          searchMode: "search",
+          update: { interval: "0s", debounceMs: 60_000, onBoot: false },
+          paths: [{ path: workspaceDir, pattern: "**/*.md", name: "workspace" }],
+          mcporter: { enabled: true, serverName: "qmd", startDaemon: false },
+        },
+      },
+    } as OpenClawConfig;
+
+    const { manager } = await createManager();
+    const managerWithPrivate = manager as object as {
+      runQmd: (typeof manager)["runQmd"];
+    };
+    vi.spyOn(managerWithPrivate, "runQmd").mockRejectedValueOnce(
+      new Error("qmd search timed out after 2500ms"),
+    );
+    const debug: unknown[] = [];
+
+    await expect(
+      manager.search("hello", {
+        sessionKey: "agent:main:slack:dm:u123:active-memory:abc",
+        timeoutMs: 2_500,
+        onDebug: (entry) => debug.push(entry),
+      }),
+    ).rejects.toThrow("timed out after 2500ms");
+
+    expect(debug.at(-1)).toMatchObject({
+      timeoutSource: "direct-qmd-call",
+      qmdSearchTimeoutMs: 2500,
+      backendUsed: "qmd-direct-lexical",
+      toolName: "qmd.search",
+    });
+    await manager.close();
+  });
+
+  it("falls back to direct qmd search when mcporter is unavailable", async () => {
+    cfg = {
+      ...cfg,
+      memory: {
+        backend: "qmd",
+        qmd: {
+          includeDefaultMemory: false,
+          searchMode: "search",
+          update: { interval: "0s", debounceMs: 60_000, onBoot: false },
+          paths: [{ path: workspaceDir, pattern: "**/*.md", name: "workspace" }],
+          mcporter: { enabled: true, serverName: "qmd", startDaemon: false },
+        },
+      },
+    } as OpenClawConfig;
+
+    spawnMock.mockImplementation((cmd: string, args: string[]) => {
+      const child = createMockChild({ autoClose: false });
+      if (isMcporterCommand(cmd) && args[0] === "call") {
+        queueMicrotask(() => child.emit("error", new Error("spawn mcporter ENOENT")));
+        return child;
+      }
+      if (args[0] === "search") {
+        emitAndClose(child, "stdout", "[]");
+        return child;
+      }
+      emitAndClose(child, "stdout", "[]");
+      return child;
+    });
+
+    const { manager } = await createManager();
+    const debug: unknown[] = [];
+    await expect(
+      manager.search("hello", {
+        sessionKey: "agent:main:slack:dm:u123",
+        onDebug: (entry) => debug.push(entry),
+      }),
+    ).resolves.toEqual([]);
+
+    expect(
+      spawnMock.mock.calls.some((call: unknown[]) => (call[1] as string[])[0] === "search"),
+    ).toBe(true);
+    expect(debug.at(-1)).toMatchObject({
+      fallback: "mcporter-unavailable-direct-qmd",
+      timeoutSource: "mcporter-unavailable",
+      backendUsed: "qmd",
+    });
+    await manager.close();
+  });
+
   it("falls back to QMD <1.1 tool names when query tool is not found", async () => {
     // qmdMcpToolVersion is an instance field — each createManager() starts fresh.
 

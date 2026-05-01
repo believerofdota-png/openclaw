@@ -124,7 +124,9 @@ describe("createMemoryOnlyEmbeddedTraceTracker", () => {
     now = 210;
     tracker.markMemoryToolResult("memory_search");
     now = 240;
-    const trace = tracker.mark("final_assistant_payload");
+    tracker.mark("final_assistant_payload");
+    now = 245;
+    const trace = tracker.markReturn();
 
     expect(trace).toEqual(
       expect.objectContaining({
@@ -135,6 +137,8 @@ describe("createMemoryOnlyEmbeddedTraceTracker", () => {
         firstMemoryToolCallMs: 75,
         firstMemoryToolResultMs: 110,
         finalAssistantPayloadMs: 140,
+        postFinalMs: 5,
+        returnMs: 145,
         memoryToolCalls: 1,
         memoryToolResults: 1,
       }),
@@ -431,6 +435,34 @@ describe("resolvePromptBuildHookResult", () => {
     expect(result.appendContext).toBe("prompt append context\n\nlegacy append context");
     expect(result.prependSystemContext).toBe("prompt prepend\n\nlegacy prepend");
     expect(result.appendSystemContext).toBe("prompt append\n\nlegacy append");
+  });
+
+  it("merges a prestarted eager agent_turn_prepare result without invoking normal turn prepare twice", async () => {
+    const hookRunner = {
+      hasHooks: vi.fn((hookName: string) => hookName === "agent_turn_prepare"),
+      runAgentTurnPrepare: vi.fn(async () => ({
+        prependContext: "normal prepare",
+        appendContext: "normal append",
+      })),
+      runBeforePromptBuild: vi.fn(async () => undefined),
+      runBeforeAgentStart: vi.fn(async () => undefined),
+    };
+
+    const result = await resolvePromptBuildHookResult({
+      config: {},
+      prompt: "hello",
+      messages: [],
+      hookCtx: {},
+      hookRunner,
+      eagerAgentTurnPrepareResult: Promise.resolve({
+        prependContext: "eager prepare",
+        appendContext: "eager append",
+      }),
+    });
+
+    expect(hookRunner.runAgentTurnPrepare).toHaveBeenCalledTimes(1);
+    expect(result.prependContext).toBe("eager prepare\n\nnormal prepare");
+    expect(result.appendContext).toBe("eager append\n\nnormal append");
   });
 
   it("applies heartbeat prompt contributions only during heartbeat turns", async () => {

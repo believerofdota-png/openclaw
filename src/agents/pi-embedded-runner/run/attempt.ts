@@ -545,6 +545,7 @@ export function createMemoryOnlyEmbeddedTraceTracker(params?: {
   markMemoryToolResult: (toolName: string, isError?: boolean) => MemoryOnlyEmbeddedTrace;
   markZeroToolRetry: () => MemoryOnlyEmbeddedTrace;
   markNoMemoryToolCall: () => MemoryOnlyEmbeddedTrace;
+  markReturn: () => MemoryOnlyEmbeddedTrace;
   snapshot: () => MemoryOnlyEmbeddedTrace;
 } {
   const now = params?.now ?? Date.now;
@@ -611,6 +612,14 @@ export function createMemoryOnlyEmbeddedTraceTracker(params?: {
     },
     markNoMemoryToolCall() {
       trace.warning = "no_memory_tool_call";
+      return publish();
+    },
+    markReturn() {
+      const elapsedMs = Math.max(0, now() - startedAt);
+      trace.returnMs = elapsedMs;
+      if (typeof trace.finalAssistantPayloadMs === "number") {
+        trace.postFinalMs = Math.max(0, elapsedMs - trace.finalAssistantPayloadMs);
+      }
       return publish();
     },
     snapshot: publish,
@@ -858,6 +867,18 @@ async function runMemoryOnlyEmbeddedAttempt(
   let promptError: unknown = null;
   let promptErrorSource: EmbeddedRunAttemptResult["promptErrorSource"] = null;
   let assistantDeltaText = "";
+  let finalAssistantPayloadText = "";
+  let resolveCurrentPromptBoundary: (() => void) | undefined;
+  let currentPromptBoundaryPromise: Promise<void> | undefined;
+  const resetPromptBoundary = () => {
+    currentPromptBoundaryPromise = new Promise<void>((resolve) => {
+      resolveCurrentPromptBoundary = resolve;
+    });
+  };
+  const resolvePromptBoundary = () => {
+    resolveCurrentPromptBoundary?.();
+    resolveCurrentPromptBoundary = undefined;
+  };
   const unsubscribe = session.subscribe((event) => {
     if (event.type === "message_start" && event.message?.role === "assistant") {
       memoryOnlyTrace.mark("first_assistant_event");
@@ -873,6 +894,14 @@ async function runMemoryOnlyEmbeddedAttempt(
       memoryOnlyTrace.markMemoryToolCall(event.toolName);
     } else if (event.type === "tool_execution_end") {
       memoryOnlyTrace.markMemoryToolResult(event.toolName, event.isError);
+    } else if (event.type === "message_end" && event.message?.role === "assistant") {
+      memoryOnlyTrace.mark("first_assistant_event");
+      const text = readAssistantMessageText(event.message) || assistantDeltaText.trim();
+      if (text) {
+        finalAssistantPayloadText = text;
+        memoryOnlyTrace.mark("final_assistant_payload");
+      }
+      resolvePromptBoundary();
     }
   });
   const abortRun = (isTimeout = false, reason?: unknown) => {
@@ -946,7 +975,10 @@ async function runMemoryOnlyEmbeddedAttempt(
 
   const promptOnce = async (prompt: string): Promise<void> => {
     memoryOnlyTrace.mark("prompt_submitted");
-    await abortable(session.prompt(prompt));
+    resetPromptBoundary();
+    const promptPromise = abortable(session.prompt(prompt));
+    promptPromise.catch(() => undefined);
+    await Promise.race([promptPromise, currentPromptBoundaryPromise]);
   };
 
   try {
@@ -995,7 +1027,10 @@ async function runMemoryOnlyEmbeddedAttempt(
 
   const messagesSnapshot = session.messages.slice();
   const lastAssistant = findLastAssistantMessage(messagesSnapshot);
-  const assistantText = readAssistantMessageText(lastAssistant) || assistantDeltaText.trim();
+  const assistantText =
+    finalAssistantPayloadText ||
+    readAssistantMessageText(lastAssistant) ||
+    assistantDeltaText.trim();
   if (assistantText) {
     memoryOnlyTrace.mark("final_assistant_payload");
   }
@@ -1025,7 +1060,7 @@ async function runMemoryOnlyEmbeddedAttempt(
     successfulCronAdds: 0,
     cloudCodeAssistFormatError: false,
     attemptUsage: lastAssistantUsage,
-    memoryOnlyTrace: memoryOnlyTrace.snapshot(),
+    memoryOnlyTrace: memoryOnlyTrace.markReturn(),
     replayMetadata: { hadPotentialSideEffects: false, replaySafe: true },
     itemLifecycle: { startedCount: 0, completedCount: 0, activeCount: 0 },
   };
@@ -2851,6 +2886,7 @@ export async function runEmbeddedAttempt(
               messages: promptBuildMessages,
               hookCtx,
               hookRunner,
+              eagerAgentTurnPrepareResult: params.eagerAgentTurnPrepareResult,
               legacyBeforeAgentStartResult: params.legacyBeforeAgentStartResult,
             });
         {

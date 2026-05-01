@@ -88,6 +88,8 @@ function isActiveMemorySessionKey(sessionKey?: string): boolean {
   return typeof sessionKey === "string" && sessionKey.includes(":active-memory:");
 }
 
+const ACTIVE_MEMORY_QMD_SEARCH_TIMEOUT_MS = 2_500;
+
 function resolveActiveMemoryQmdSearchModeOverride(
   cfg: OpenClawConfig,
   sessionKey?: string,
@@ -209,7 +211,9 @@ export function createMemorySearchTool(options: {
         const { resolveMemoryBackendConfig } = await loadMemoryToolRuntime();
         const shouldQueryMemory = requestedCorpus !== "wiki";
         const shouldQuerySupplements = requestedCorpus === "wiki" || requestedCorpus === "all";
-        const memory = shouldQueryMemory ? await getMemoryManagerContext({ cfg, agentId }) : null;
+        const memory = shouldQueryMemory
+          ? await getMemoryManagerContext({ cfg, agentId, sessionKey: options.agentSessionKey })
+          : null;
         if (shouldQueryMemory && memory && "error" in memory && !shouldQuerySupplements) {
           return jsonResult(buildMemorySearchUnavailableResult(memory.error));
         }
@@ -234,6 +238,19 @@ export function createMemorySearchTool(options: {
                 configuredMode?: string;
                 effectiveMode?: string;
                 fallback?: string;
+                managerOpenMs?: number;
+                backendUsed?: "builtin" | "qmd" | "qmd-direct-lexical" | "qmd-mcporter";
+                qmdSearchTimeoutMs?: number;
+                managerInitMs?: number;
+                waitForPendingUpdateMs?: number;
+                syncBeforeSearchMs?: number;
+                mcporterDaemonStartMs?: number;
+                mcporterCallMs?: number;
+                directQmdCallMs?: number;
+                collectionCount?: number;
+                searchMode?: string;
+                toolName?: string;
+                timeoutSource?: string;
                 searchMs: number;
                 hits: number;
               }
@@ -255,6 +272,9 @@ export function createMemorySearchTool(options: {
               minScore,
               sessionKey: options.agentSessionKey,
               qmdSearchModeOverride,
+              ...(isActiveMemorySessionKey(options.agentSessionKey)
+                ? { timeoutMs: ACTIVE_MEMORY_QMD_SEARCH_TIMEOUT_MS }
+                : {}),
               onDebug: (debug) => {
                 runtimeDebug.push(debug);
               },
@@ -306,6 +326,19 @@ export function createMemorySearchTool(options: {
                   ? (latestDebug?.effectiveMode ?? latestDebug?.configuredMode)
                   : "n/a",
               fallback: latestDebug?.fallback,
+              managerOpenMs: latestDebug?.managerOpenMs,
+              backendUsed: latestDebug?.backendUsed ?? status.backend,
+              qmdSearchTimeoutMs: latestDebug?.qmdSearchTimeoutMs,
+              managerInitMs: latestDebug?.managerInitMs,
+              waitForPendingUpdateMs: latestDebug?.waitForPendingUpdateMs,
+              syncBeforeSearchMs: latestDebug?.syncBeforeSearchMs,
+              mcporterDaemonStartMs: latestDebug?.mcporterDaemonStartMs,
+              mcporterCallMs: latestDebug?.mcporterCallMs,
+              directQmdCallMs: latestDebug?.directQmdCallMs,
+              collectionCount: latestDebug?.collectionCount,
+              searchMode: latestDebug?.searchMode,
+              toolName: latestDebug?.toolName,
+              timeoutSource: latestDebug?.timeoutSource,
               searchMs: Math.max(0, Date.now() - searchStartedAt),
               hits: rawResults.length,
             };
@@ -406,6 +439,7 @@ export function createMemoryGetTool(options: {
         const memory = await getMemoryManagerContextWithPurpose({
           cfg,
           agentId,
+          sessionKey: options.agentSessionKey,
           purpose: "status",
         });
         if ("error" in memory) {

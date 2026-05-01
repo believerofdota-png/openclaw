@@ -95,6 +95,23 @@ function qmdUsesVectors(searchMode: ResolvedQmdConfig["searchMode"]): boolean {
   return searchMode !== "search";
 }
 
+function isActiveMemorySessionKey(sessionKey?: string): boolean {
+  return typeof sessionKey === "string" && sessionKey.includes(":active-memory:");
+}
+
+function isTimeoutLikeError(err: unknown): boolean {
+  return /\btimed out\b|timeout/i.test(formatErrorMessage(err));
+}
+
+function isMcporterUnavailableError(err: unknown): boolean {
+  const message = formatErrorMessage(err);
+  return /\bspawn mcporter\b.*\bENOENT\b/i.test(message);
+}
+
+function roundedElapsedMs(startedAt: number): number {
+  return Math.max(0, Date.now() - startedAt);
+}
+
 function isDefaultMemoryPath(relPath: string): boolean {
   const normalized = relPath.trim().replace(/^\.\//, "").replace(/\\/g, "/");
   if (!normalized) {
@@ -240,6 +257,7 @@ type QmdMcporterSearchParams =
       minScore: number;
       collection?: string;
       timeoutMs: number;
+      debug?: QmdSearchPhaseDebug;
     }
   | {
       mcporter: ResolvedQmdMcporterConfig;
@@ -251,6 +269,7 @@ type QmdMcporterSearchParams =
       minScore: number;
       collection?: string;
       timeoutMs: number;
+      debug?: QmdSearchPhaseDebug;
     };
 type QmdMcporterAcrossCollectionsParams =
   | {
@@ -261,6 +280,8 @@ type QmdMcporterAcrossCollectionsParams =
       limit: number;
       minScore: number;
       collectionNames: string[];
+      timeoutMs: number;
+      debug?: QmdSearchPhaseDebug;
     }
   | {
       tool: BuiltinQmdMcpTool;
@@ -270,7 +291,21 @@ type QmdMcporterAcrossCollectionsParams =
       limit: number;
       minScore: number;
       collectionNames: string[];
+      timeoutMs: number;
+      debug?: QmdSearchPhaseDebug;
     };
+type QmdSearchPhaseDebug = {
+  managerInitMs?: number;
+  waitForPendingUpdateMs?: number;
+  syncBeforeSearchMs?: number;
+  mcporterDaemonStartMs?: number;
+  mcporterCallMs?: number;
+  directQmdCallMs?: number;
+  collectionCount?: number;
+  searchMode?: string;
+  toolName?: string;
+  timeoutSource?: string;
+};
 
 export class QmdMemoryManager implements MemorySearchManager {
   static async create(params: {
@@ -336,6 +371,7 @@ export class QmdMemoryManager implements MemorySearchManager {
   private readonly closeSignal: Promise<void>;
   private resolveCloseSignal!: () => void;
   private db: SqliteDatabase | null = null;
+  private managerInitMs = 0;
   private lastUpdateAt: number | null = null;
   private lastEmbedAt: number | null = null;
   private embedBackoffUntil: number | null = null;
@@ -409,6 +445,7 @@ export class QmdMemoryManager implements MemorySearchManager {
     const startTime = Date.now();
     this.bootstrapCollections();
     if (mode === "status") {
+      this.managerInitMs = Date.now() - startTime;
       return;
     }
 
@@ -428,17 +465,26 @@ export class QmdMemoryManager implements MemorySearchManager {
     await this.symlinkSharedModels();
 
     await this.ensureCollections();
+    this.managerInitMs = Date.now() - startTime;
     if (mode === "cli") {
       log.info(
-        `qmd manager initialized for agent "${this.agentId}" mode=cli collections=${this.qmd.collections.length} durationMs=${Date.now() - startTime}`,
+        `qmd manager initialized for agent "${this.agentId}" mode=cli collections=${this.qmd.collections.length} durationMs=${this.managerInitMs}`,
       );
       return;
     }
 
     this.ensureWatcher();
     log.info(
-      `qmd manager initialized for agent "${this.agentId}" mode=full collections=${this.qmd.collections.length} durationMs=${Date.now() - startTime}`,
+      `qmd manager initialized for agent "${this.agentId}" mode=full collections=${this.qmd.collections.length} durationMs=${this.managerInitMs}`,
     );
+    if (this.qmd.mcporter.enabled && this.qmd.mcporter.startDaemon) {
+      void this.ensureMcporterDaemonStarted(
+        this.qmd.mcporter,
+        Math.min(this.qmd.update.commandTimeoutMs, 10_000),
+      ).catch((err) => {
+        log.warn(`mcporter daemon warmup failed: ${String(err)}`);
+      });
+    }
 
     if (this.qmd.update.onBoot) {
       const bootRun = this.runUpdate("boot", true);
@@ -1081,6 +1127,7 @@ export class QmdMemoryManager implements MemorySearchManager {
       minScore?: number;
       sessionKey?: string;
       qmdSearchModeOverride?: "query" | "search" | "vsearch";
+      timeoutMs?: number;
       onDebug?: (debug: MemorySearchRuntimeDebug) => void;
       sources?: MemorySource[];
     },
@@ -1093,9 +1140,22 @@ export class QmdMemoryManager implements MemorySearchManager {
     if (!trimmed) {
       return [];
     }
+    const activeMemorySession = isActiveMemorySessionKey(opts?.sessionKey);
+    const phaseDebug: QmdSearchPhaseDebug = {
+      managerInitMs: this.managerInitMs,
+    };
     await this.maybeWarmSession(opts?.sessionKey);
-    await this.maybeSyncDirtySearchState();
-    await this.waitForPendingUpdateBeforeSearch();
+    if (!activeMemorySession) {
+      const syncStartedAt = Date.now();
+      await this.maybeSyncDirtySearchState();
+      phaseDebug.syncBeforeSearchMs = roundedElapsedMs(syncStartedAt);
+      const pendingStartedAt = Date.now();
+      await this.waitForPendingUpdateBeforeSearch();
+      phaseDebug.waitForPendingUpdateMs = roundedElapsedMs(pendingStartedAt);
+    } else {
+      phaseDebug.syncBeforeSearchMs = 0;
+      phaseDebug.waitForPendingUpdateMs = 0;
+    }
     const resultLimit = Math.min(
       this.qmd.limits.maxResults,
       opts?.maxResults ?? this.qmd.limits.maxResults,
@@ -1107,15 +1167,71 @@ export class QmdMemoryManager implements MemorySearchManager {
       log.warn("qmd query skipped: no managed collections configured");
       return [];
     }
-    const qmdSearchCommand = opts?.qmdSearchModeOverride ?? this.qmd.searchMode;
+    const configuredSearchCommand = opts?.qmdSearchModeOverride ?? this.qmd.searchMode;
+    const qmdSearchCommand =
+      activeMemorySession &&
+      qmdUsesVectors(configuredSearchCommand) &&
+      this.vectorAvailable !== true
+        ? "search"
+        : configuredSearchCommand;
+    const searchTimeoutMs = opts?.timeoutMs ?? this.qmd.limits.timeoutMs;
     let effectiveSearchMode: "query" | "search" | "vsearch" = qmdSearchCommand;
-    let searchFallbackReason: string | undefined;
+    let searchFallbackReason: string | undefined =
+      qmdSearchCommand !== configuredSearchCommand
+        ? "active-memory-vector-cold-lexical"
+        : undefined;
     const explicitSearchTool = this.qmd.searchTool;
     const mcporterEnabled = this.qmd.mcporter.enabled;
+    let backendUsed: NonNullable<MemorySearchRuntimeDebug["backendUsed"]> = mcporterEnabled
+      ? "qmd-mcporter"
+      : "qmd";
+    phaseDebug.collectionCount = collectionNames.length;
+    phaseDebug.searchMode = qmdSearchCommand;
+    const runDirectQmdSearch = async (
+      command: "query" | "search" | "vsearch",
+    ): Promise<QmdQueryResult[]> => {
+      phaseDebug.toolName = `qmd.${command}`;
+      const deadlineMs = Date.now() + Math.max(1, searchTimeoutMs);
+      const collectionGroups = await this.resolveCollectionSearchGroups(
+        collectionNames,
+        searchTimeoutMs,
+      );
+      const remainingAfterResolveMs = Math.max(1, deadlineMs - Date.now());
+      if (collectionGroups.length > 1) {
+        return await this.runQueryAcrossCollectionGroups(
+          trimmed,
+          limit,
+          collectionGroups,
+          command,
+          remainingAfterResolveMs,
+          phaseDebug,
+        );
+      }
+      const args = this.buildSearchArgs(command, trimmed, limit);
+      args.push(...this.buildCollectionFilterArgs(collectionGroups[0] ?? collectionNames));
+      const directStartedAt = Date.now();
+      try {
+        const result = await this.runQmd(args, { timeoutMs: remainingAfterResolveMs });
+        phaseDebug.directQmdCallMs =
+          (phaseDebug.directQmdCallMs ?? 0) + roundedElapsedMs(directStartedAt);
+        return parseQmdQueryJson(result.stdout, result.stderr);
+      } catch (err) {
+        phaseDebug.directQmdCallMs =
+          (phaseDebug.directQmdCallMs ?? 0) + roundedElapsedMs(directStartedAt);
+        if (isTimeoutLikeError(err)) {
+          phaseDebug.timeoutSource = "direct-qmd-call";
+        }
+        throw err;
+      }
+    };
     const runSearchAttempt = async (
       allowMissingCollectionRepair: boolean,
     ): Promise<QmdQueryResult[]> => {
       try {
+        if (activeMemorySession && qmdSearchCommand === "search") {
+          backendUsed = "qmd-direct-lexical";
+          return await runDirectQmdSearch("search");
+        }
         if (mcporterEnabled) {
           const minScore = opts?.minScore ?? 0;
           if (explicitSearchTool) {
@@ -1128,6 +1244,8 @@ export class QmdMemoryManager implements MemorySearchManager {
                 limit,
                 minScore,
                 collectionNames,
+                timeoutMs: searchTimeoutMs,
+                debug: phaseDebug,
               });
             }
             return await this.runQmdSearchViaMcporter({
@@ -1139,7 +1257,8 @@ export class QmdMemoryManager implements MemorySearchManager {
               limit,
               minScore,
               collection: collectionNames[0],
-              timeoutMs: this.qmd.limits.timeoutMs,
+              timeoutMs: searchTimeoutMs,
+              debug: phaseDebug,
             });
           }
           const tool = this.resolveQmdMcpTool(qmdSearchCommand);
@@ -1152,6 +1271,8 @@ export class QmdMemoryManager implements MemorySearchManager {
               limit,
               minScore,
               collectionNames,
+              timeoutMs: searchTimeoutMs,
+              debug: phaseDebug,
             });
           }
           return await this.runQmdSearchViaMcporter({
@@ -1163,25 +1284,22 @@ export class QmdMemoryManager implements MemorySearchManager {
             limit,
             minScore,
             collection: collectionNames[0],
-            timeoutMs: this.qmd.limits.timeoutMs,
+            timeoutMs: searchTimeoutMs,
+            debug: phaseDebug,
           });
         }
-        const collectionGroups = await this.resolveCollectionSearchGroups(collectionNames);
-        if (collectionGroups.length > 1) {
-          return await this.runQueryAcrossCollectionGroups(
-            trimmed,
-            limit,
-            collectionGroups,
-            qmdSearchCommand,
-          );
-        }
-        const args = this.buildSearchArgs(qmdSearchCommand, trimmed, limit);
-        args.push(...this.buildCollectionFilterArgs(collectionGroups[0] ?? collectionNames));
-        const result = await this.runQmd(args, { timeoutMs: this.qmd.limits.timeoutMs });
-        return parseQmdQueryJson(result.stdout, result.stderr);
+        return await runDirectQmdSearch(qmdSearchCommand);
       } catch (err) {
         if (allowMissingCollectionRepair && this.isMissingCollectionSearchError(err)) {
           throw err;
+        }
+        if (mcporterEnabled && isMcporterUnavailableError(err)) {
+          effectiveSearchMode = qmdSearchCommand;
+          searchFallbackReason = "mcporter-unavailable-direct-qmd";
+          backendUsed = "qmd";
+          phaseDebug.timeoutSource = "mcporter-unavailable";
+          log.warn("mcporter unavailable; retrying QMD search with direct qmd command");
+          return await runDirectQmdSearch(qmdSearchCommand);
         }
         if (
           !mcporterEnabled &&
@@ -1194,22 +1312,30 @@ export class QmdMemoryManager implements MemorySearchManager {
             `qmd ${qmdSearchCommand} does not support configured flags; retrying search with qmd query`,
           );
           try {
-            const collectionGroups = await this.resolveCollectionSearchGroups(collectionNames);
+            const collectionGroups = await this.resolveCollectionSearchGroups(
+              collectionNames,
+              searchTimeoutMs,
+            );
             if (collectionGroups.length > 1) {
               return await this.runQueryAcrossCollectionGroups(
                 trimmed,
                 limit,
                 collectionGroups,
                 "query",
+                searchTimeoutMs,
+                phaseDebug,
               );
             }
             const fallbackArgs = this.buildSearchArgs("query", trimmed, limit);
             fallbackArgs.push(
               ...this.buildCollectionFilterArgs(collectionGroups[0] ?? collectionNames),
             );
+            const directStartedAt = Date.now();
             const fallback = await this.runQmd(fallbackArgs, {
-              timeoutMs: this.qmd.limits.timeoutMs,
+              timeoutMs: searchTimeoutMs,
             });
+            phaseDebug.directQmdCallMs =
+              (phaseDebug.directQmdCallMs ?? 0) + roundedElapsedMs(directStartedAt);
             return parseQmdQueryJson(fallback.stdout, fallback.stderr);
           } catch (fallbackErr) {
             log.warn(`qmd query fallback failed: ${String(fallbackErr)}`);
@@ -1218,6 +1344,18 @@ export class QmdMemoryManager implements MemorySearchManager {
         }
         const label = mcporterEnabled ? "mcporter/qmd" : `qmd ${qmdSearchCommand}`;
         log.warn(`${label} failed: ${String(err)}`);
+        if (!phaseDebug.timeoutSource && isTimeoutLikeError(err)) {
+          phaseDebug.timeoutSource = mcporterEnabled ? "mcporter-call" : "direct-qmd-call";
+        }
+        opts?.onDebug?.({
+          backend: "qmd",
+          configuredMode: configuredSearchCommand,
+          effectiveMode: effectiveSearchMode,
+          fallback: searchFallbackReason,
+          backendUsed,
+          qmdSearchTimeoutMs: searchTimeoutMs,
+          ...phaseDebug,
+        });
         throw err instanceof Error ? err : new Error(String(err));
       }
     };
@@ -1259,9 +1397,12 @@ export class QmdMemoryManager implements MemorySearchManager {
     }
     opts?.onDebug?.({
       backend: "qmd",
-      configuredMode: qmdSearchCommand,
+      configuredMode: configuredSearchCommand,
       effectiveMode: effectiveSearchMode,
       fallback: searchFallbackReason,
+      backendUsed,
+      qmdSearchTimeoutMs: searchTimeoutMs,
+      ...phaseDebug,
     });
     let ranked = results;
     if (opts?.sources?.length) {
@@ -1943,7 +2084,10 @@ export class QmdMemoryManager implements MemorySearchManager {
     return /(?:^|\n|:\s)(?:MCP error [^:\n]+:\s*)?Tool ['"]?query['"]? not found\b/i.test(detail);
   }
 
-  private async ensureMcporterDaemonStarted(mcporter: ResolvedQmdMcporterConfig): Promise<void> {
+  private async ensureMcporterDaemonStarted(
+    mcporter: ResolvedQmdMcporterConfig,
+    timeoutMs = 10_000,
+  ): Promise<void> {
     if (!mcporter.enabled) {
       return;
     }
@@ -1960,7 +2104,7 @@ export class QmdMemoryManager implements MemorySearchManager {
     if (!state.daemonStart) {
       state.daemonStart = (async () => {
         try {
-          await this.runMcporter(["daemon", "start"], { timeoutMs: 10_000 });
+          await this.runMcporter(["daemon", "start"], { timeoutMs: Math.min(10_000, timeoutMs) });
         } catch (err) {
           log.warn(`mcporter daemon start failed: ${String(err)}`);
           // Allow future searches to retry daemon start on transient failures.
@@ -1995,7 +2139,23 @@ export class QmdMemoryManager implements MemorySearchManager {
   private async runQmdSearchViaMcporter(
     params: QmdMcporterSearchParams,
   ): Promise<QmdQueryResult[]> {
-    await this.ensureMcporterDaemonStarted(params.mcporter);
+    const daemonStartedAt = Date.now();
+    try {
+      await this.ensureMcporterDaemonStarted(params.mcporter, params.timeoutMs);
+      if (params.debug) {
+        params.debug.mcporterDaemonStartMs =
+          (params.debug.mcporterDaemonStartMs ?? 0) + roundedElapsedMs(daemonStartedAt);
+      }
+    } catch (err) {
+      if (params.debug) {
+        params.debug.mcporterDaemonStartMs =
+          (params.debug.mcporterDaemonStartMs ?? 0) + roundedElapsedMs(daemonStartedAt);
+        if (isTimeoutLikeError(err)) {
+          params.debug.timeoutSource = "mcporter-daemon-start";
+        }
+      }
+      throw err;
+    }
 
     // If the version is already known as v1 but we received a stale "query" tool name
     // (e.g. from runMcporterAcrossCollections iterating after the first collection
@@ -2006,6 +2166,9 @@ export class QmdMemoryManager implements MemorySearchManager {
         : params.tool;
 
     const selector = `${params.mcporter.serverName}.${effectiveTool}`;
+    if (params.debug) {
+      params.debug.toolName = selector;
+    }
     const useUnifiedQueryTool = effectiveTool === "query";
     const callArgs: Record<string, unknown> = useUnifiedQueryTool
       ? {
@@ -2032,19 +2195,35 @@ export class QmdMemoryManager implements MemorySearchManager {
 
     let result: { stdout: string };
     try {
-      result = await this.runMcporter(
-        [
-          "call",
-          selector,
-          "--args",
-          JSON.stringify(callArgs),
-          "--output",
-          "json",
-          "--timeout",
-          String(Math.max(0, params.timeoutMs)),
-        ],
-        { timeoutMs: Math.max(params.timeoutMs + 2_000, 5_000) },
-      );
+      const callStartedAt = Date.now();
+      try {
+        result = await this.runMcporter(
+          [
+            "call",
+            selector,
+            "--args",
+            JSON.stringify(callArgs),
+            "--output",
+            "json",
+            "--timeout",
+            String(Math.max(0, params.timeoutMs)),
+          ],
+          { timeoutMs: params.timeoutMs },
+        );
+        if (params.debug) {
+          params.debug.mcporterCallMs =
+            (params.debug.mcporterCallMs ?? 0) + roundedElapsedMs(callStartedAt);
+        }
+      } catch (err) {
+        if (params.debug) {
+          params.debug.mcporterCallMs =
+            (params.debug.mcporterCallMs ?? 0) + roundedElapsedMs(callStartedAt);
+          if (isTimeoutLikeError(err)) {
+            params.debug.timeoutSource = "mcporter-call";
+          }
+        }
+        throw err;
+      }
       // If we got here with the v2 "query" tool, confirm v2 for future calls.
       if (useUnifiedQueryTool && this.qmdMcpToolVersion === null) {
         this.markQmdV2();
@@ -2072,6 +2251,7 @@ export class QmdMemoryManager implements MemorySearchManager {
           minScore: params.minScore,
           collection: params.collection,
           timeoutMs: params.timeoutMs,
+          debug: params.debug,
         });
       }
       throw err;
@@ -2924,23 +3104,28 @@ export class QmdMemoryManager implements MemorySearchManager {
     ]);
   }
 
-  private async resolveCollectionSearchGroups(collectionNames: string[]): Promise<string[][]> {
+  private async resolveCollectionSearchGroups(
+    collectionNames: string[],
+    timeoutMs = this.qmd.limits.timeoutMs,
+  ): Promise<string[][]> {
     if (collectionNames.length <= 1) {
       return [collectionNames];
     }
-    if (!(await this.supportsQmdMultiCollectionFilters())) {
+    if (!(await this.supportsQmdMultiCollectionFilters(timeoutMs))) {
       return collectionNames.map((collectionName) => [collectionName]);
     }
     return this.groupCollectionNamesBySource(collectionNames);
   }
 
-  private async supportsQmdMultiCollectionFilters(): Promise<boolean> {
+  private async supportsQmdMultiCollectionFilters(
+    timeoutMs = this.qmd.limits.timeoutMs,
+  ): Promise<boolean> {
     if (this.multiCollectionFilterSupported !== null) {
       return this.multiCollectionFilterSupported;
     }
     try {
       const result = await this.runQmd(["--help"], {
-        timeoutMs: Math.min(this.qmd.limits.timeoutMs, 5_000),
+        timeoutMs: Math.min(timeoutMs, 5_000),
       });
       const helpText = `${result.stdout}\n${result.stderr}`;
       this.multiCollectionFilterSupported =
@@ -2957,15 +3142,34 @@ export class QmdMemoryManager implements MemorySearchManager {
     limit: number,
     collectionGroups: string[][],
     command: "query" | "search" | "vsearch",
+    timeoutMs = this.qmd.limits.timeoutMs,
+    debug?: QmdSearchPhaseDebug,
   ): Promise<QmdQueryResult[]> {
     log.debug(
       `qmd ${command} multi-source collection grouping active (${collectionGroups.length} groups)`,
     );
     const bestByResultKey = new Map<string, QmdQueryResult>();
+    const deadlineMs = Date.now() + Math.max(1, timeoutMs);
     for (const collectionNames of collectionGroups) {
+      const remainingMs = Math.max(1, deadlineMs - Date.now());
       const args = this.buildSearchArgs(command, query, limit);
       args.push(...this.buildCollectionFilterArgs(collectionNames));
-      const result = await this.runQmd(args, { timeoutMs: this.qmd.limits.timeoutMs });
+      const directStartedAt = Date.now();
+      let result: { stdout: string; stderr: string };
+      try {
+        result = await this.runQmd(args, { timeoutMs: remainingMs });
+        if (debug) {
+          debug.directQmdCallMs = (debug.directQmdCallMs ?? 0) + roundedElapsedMs(directStartedAt);
+        }
+      } catch (err) {
+        if (debug) {
+          debug.directQmdCallMs = (debug.directQmdCallMs ?? 0) + roundedElapsedMs(directStartedAt);
+          if (isTimeoutLikeError(err)) {
+            debug.timeoutSource = "direct-qmd-call";
+          }
+        }
+        throw err;
+      }
       const parsed = parseQmdQueryJson(result.stdout, result.stderr);
       for (const entry of parsed) {
         const defaultCollection = collectionNames.length === 1 ? collectionNames[0] : undefined;
@@ -3037,7 +3241,9 @@ export class QmdMemoryManager implements MemorySearchManager {
     params: QmdMcporterAcrossCollectionsParams,
   ): Promise<QmdQueryResult[]> {
     const bestByDocId = new Map<string, QmdQueryResult>();
+    const deadlineMs = Date.now() + Math.max(1, params.timeoutMs);
     for (const collectionName of params.collectionNames) {
+      const remainingMs = Math.max(1, deadlineMs - Date.now());
       const parsed = params.explicitToolOverride
         ? await this.runQmdSearchViaMcporter({
             mcporter: this.qmd.mcporter,
@@ -3048,7 +3254,8 @@ export class QmdMemoryManager implements MemorySearchManager {
             limit: params.limit,
             minScore: params.minScore,
             collection: collectionName,
-            timeoutMs: this.qmd.limits.timeoutMs,
+            timeoutMs: remainingMs,
+            debug: params.debug,
           })
         : await this.runQmdSearchViaMcporter({
             mcporter: this.qmd.mcporter,
@@ -3059,7 +3266,8 @@ export class QmdMemoryManager implements MemorySearchManager {
             limit: params.limit,
             minScore: params.minScore,
             collection: collectionName,
-            timeoutMs: this.qmd.limits.timeoutMs,
+            timeoutMs: remainingMs,
+            debug: params.debug,
           });
       for (const entry of parsed) {
         if (typeof entry.docid !== "string" || !entry.docid.trim()) {

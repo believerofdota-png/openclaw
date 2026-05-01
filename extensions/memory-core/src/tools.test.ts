@@ -47,12 +47,16 @@ describe("memory_search unavailable payloads", () => {
 
   it("returns structured search debug metadata for qmd results", async () => {
     setMemoryBackend("qmd");
+    let receivedTimeoutMs: number | undefined;
     setMemorySearchImpl(async (opts) => {
+      receivedTimeoutMs = opts?.timeoutMs;
       opts?.onDebug?.({
         backend: "qmd",
         configuredMode: opts.qmdSearchModeOverride ?? "query",
         effectiveMode: "query",
         fallback: "unsupported-search-flags",
+        backendUsed: "qmd-direct-lexical",
+        qmdSearchTimeoutMs: opts?.timeoutMs,
       });
       return [
         {
@@ -99,12 +103,42 @@ describe("memory_search unavailable payloads", () => {
         configuredMode: "search",
         effectiveMode: "query",
         fallback: "unsupported-search-flags",
+        backendUsed: "qmd-direct-lexical",
         hits: 1,
       },
     });
     expect((result.details as { debug?: { searchMs?: number } }).debug?.searchMs).toEqual(
       expect.any(Number),
     );
+    expect(receivedTimeoutMs).toBe(2_500);
+  });
+
+  it("does not override qmd timeout for regular memory_search calls", async () => {
+    setMemoryBackend("qmd");
+    let receivedTimeoutMs: number | undefined;
+    setMemorySearchImpl(async (opts) => {
+      receivedTimeoutMs = opts?.timeoutMs;
+      return [];
+    });
+
+    const tool = createMemorySearchToolOrThrow({
+      config: {
+        memory: {
+          backend: "qmd",
+          qmd: {
+            searchMode: "search",
+            limits: {
+              timeoutMs: 12_345,
+            },
+          },
+        },
+      },
+      agentSessionKey: "agent:main:discord:channel:regular",
+    });
+
+    await tool.execute("regular", { query: "favorite food" });
+
+    expect(receivedTimeoutMs).toBeUndefined();
   });
 
   it("re-resolves config when executing a previously created tool", async () => {

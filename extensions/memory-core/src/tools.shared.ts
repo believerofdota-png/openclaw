@@ -67,6 +67,7 @@ export function resolveMemoryToolContext(options: MemoryToolOptions) {
 export async function getMemoryManagerContext(params: {
   cfg: OpenClawConfig;
   agentId: string;
+  sessionKey?: string;
 }): Promise<
   | {
       manager: NonNullable<MemorySearchManagerResult["manager"]>;
@@ -81,6 +82,7 @@ export async function getMemoryManagerContext(params: {
 export async function getMemoryManagerContextWithPurpose(params: {
   cfg: OpenClawConfig;
   agentId: string;
+  sessionKey?: string;
   purpose?: "default" | "status" | "cli";
 }): Promise<
   | {
@@ -94,6 +96,7 @@ export async function getMemoryManagerContextWithPurpose(params: {
   const { manager, error } = await getMemorySearchManager({
     cfg: params.cfg,
     agentId: params.agentId,
+    sessionKey: params.sessionKey,
     purpose: params.purpose,
   });
   return manager ? { manager } : { error };

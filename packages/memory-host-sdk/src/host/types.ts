@@ -32,6 +32,19 @@ export type MemorySearchRuntimeDebug = {
   configuredMode?: string;
   effectiveMode?: string;
   fallback?: string;
+  managerOpenMs?: number;
+  backendUsed?: "builtin" | "qmd" | "qmd-direct-lexical" | "qmd-mcporter";
+  qmdSearchTimeoutMs?: number;
+  managerInitMs?: number;
+  waitForPendingUpdateMs?: number;
+  syncBeforeSearchMs?: number;
+  mcporterDaemonStartMs?: number;
+  mcporterCallMs?: number;
+  directQmdCallMs?: number;
+  collectionCount?: number;
+  searchMode?: string;
+  toolName?: string;
+  timeoutSource?: string;
 };
 
 export type MemoryReadResult = {
@@ -88,6 +101,7 @@ export interface MemorySearchManager {
       minScore?: number;
       sessionKey?: string;
       qmdSearchModeOverride?: "query" | "search" | "vsearch";
+      timeoutMs?: number;
       onDebug?: (debug: MemorySearchRuntimeDebug) => void;
       sources?: MemorySource[];
     },
