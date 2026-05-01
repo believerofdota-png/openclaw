@@ -517,10 +517,7 @@ export const dispatchTelegramMessage = async ({
         return meta ? `search: ${meta}` : name ? `search: ${name}` : "search";
       case "analysis": {
         const title = payload.title?.trim();
-        if (!title || /^reasoning$/iu.test(title)) {
-          return undefined;
-        }
-        return title;
+        return title && /^reasoning$/iu.test(title) ? "reasoning" : title;
       }
       default:
         return payload.title?.trim() || name;
