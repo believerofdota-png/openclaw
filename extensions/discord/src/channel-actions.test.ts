@@ -182,4 +182,52 @@ describe("discordMessageActions", () => {
       mediaLocalRoots,
     });
   });
+
+  // Regression for #75433: when channels.discord.token is configured as an
+  // unresolved SecretRef (typical exec/file-backed credentials before the
+  // active runtime snapshot has resolved them), discovery must NOT throw
+  // and crash the embedded reply run. Return empty discovery so prompt prep
+  // continues; the runtime send path uses the resolved snapshot anyway.
+  it("returns empty discovery when token is an unresolved SecretRef instead of crashing the embedded run", () => {
+    const cfg = {
+      channels: {
+        discord: {
+          token: { source: "exec", provider: "default", id: "discord-token" },
+        },
+      },
+    } as unknown as OpenClawConfig;
+
+    const discovery = discordMessageActions.describeMessageTool?.({ cfg });
+
+    expect(discovery).toEqual({
+      actions: [],
+      capabilities: [],
+      schema: null,
+    });
+  });
+
+  it("returns empty discovery when scoped account token is an unresolved SecretRef", () => {
+    const cfg = {
+      channels: {
+        discord: {
+          accounts: {
+            ops: {
+              token: { source: "exec", provider: "default", id: "discord-ops" },
+            },
+          },
+        },
+      },
+    } as unknown as OpenClawConfig;
+
+    const discovery = discordMessageActions.describeMessageTool?.({
+      cfg,
+      accountId: "ops",
+    });
+
+    expect(discovery).toEqual({
+      actions: [],
+      capabilities: [],
+      schema: null,
+    });
+  });
 });
