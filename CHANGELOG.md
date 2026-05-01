@@ -8,6 +8,8 @@ Docs: https://docs.openclaw.ai
 
 ### Fixes
 
+- CLI/Discord: expose `message channel create|edit|delete|move` so advertised Discord channel admin actions are invokable from the message CLI. (#65065) Thanks @mikepatraw.
+
 ## 2026.4.11
 
 ### Changes
