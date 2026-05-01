@@ -188,7 +188,7 @@ export function restoreSystemEventEntries(
 
   const entry = getOrCreateSessionQueue(key);
   const clonedEntries = restoredEntries.map(cloneSystemEvent);
-  entry.queue.push(...clonedEntries);
+  entry.queue.unshift(...clonedEntries);
   if (entry.queue.length > MAX_EVENTS) {
     entry.queue.splice(0, entry.queue.length - MAX_EVENTS);
   }

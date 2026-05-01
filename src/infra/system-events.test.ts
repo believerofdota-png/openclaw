@@ -156,6 +156,21 @@ describe("system events (session routing)", () => {
     ]);
   });
 
+  it("restores deferred inspected entries ahead of a later queued tail", () => {
+    const key = "agent:main:test-restore-before-tail";
+    enqueueSystemEvent("Reminder: Rotate API keys", { sessionKey: key });
+    enqueueSystemEvent("exec finished: deploy succeeded", { sessionKey: key });
+
+    const inspected = peekSystemEventEntries(key);
+    enqueueSystemEvent("newer event", { sessionKey: key });
+    const consumed = consumeSystemEventEntries(key, inspected);
+    const deferred = consumed.filter((event) => !event.text.startsWith("exec finished:"));
+
+    restoreSystemEventEntries(key, deferred);
+
+    expect(peekSystemEvents(key)).toEqual(["Reminder: Rotate API keys", "newer event"]);
+  });
+
   it("resolves the newest effective delivery context from queued events", () => {
     const key = "agent:main:test-delivery-context";
     enqueueSystemEvent("Restarted", {

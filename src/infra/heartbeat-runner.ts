@@ -1244,15 +1244,12 @@ export async function runHeartbeatOnce(opts: {
     if (!preflight.shouldInspectPendingEvents || preflight.pendingEventEntries.length === 0) {
       return;
     }
-    if (!hasExecCompletion) {
-      consumeSystemEventEntries(sessionKey, preflight.pendingEventEntries);
+    const consumedEntries = consumeSystemEventEntries(sessionKey, preflight.pendingEventEntries);
+    if (consumedEntries.length === 0 || !hasExecCompletion) {
       return;
     }
 
-    const deferredEntries = preflight.pendingEventEntries.filter(
-      (event) => !isExecCompletionEvent(event.text),
-    );
-    consumeSystemEventEntries(sessionKey, preflight.pendingEventEntries);
+    const deferredEntries = consumedEntries.filter((event) => !isExecCompletionEvent(event.text));
     restoreSystemEventEntries(sessionKey, deferredEntries);
   };
 

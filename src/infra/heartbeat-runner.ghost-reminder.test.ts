@@ -435,6 +435,37 @@ describe("Ghost reminder bug (issue #13317)", () => {
     });
   });
 
+  it("keeps deferred reminders ahead of events queued during an exec-event heartbeat run", async () => {
+    await withTempHeartbeatSandbox(async ({ tmpDir, storePath }) => {
+      const { cfg, sessionKey } = await createConfig({
+        tmpDir,
+        storePath,
+        target: "none",
+      });
+      const getReplySpy = vi.fn().mockImplementation(async () => {
+        enqueueSystemEvent("newer event", { sessionKey });
+        return { text: "Handled internally" };
+      });
+
+      enqueueSystemEvent("Reminder: Rotate API keys", { sessionKey });
+      enqueueSystemEvent("exec finished: deploy succeeded", { sessionKey });
+
+      const result = await runHeartbeatOnce({
+        cfg,
+        reason: "exec-event",
+        deps: {
+          getReplyFromConfig: getReplySpy,
+        },
+      });
+
+      expect(result.status).toBe("ran");
+      expect(peekSystemEventEntries(sessionKey).map((event) => event.text)).toEqual([
+        "Reminder: Rotate API keys",
+        "newer event",
+      ]);
+    });
+  });
+
   it("includes untrusted exec completion details in user-relay prompts", async () => {
     const { result, sendTelegram, calledCtx } = await runHeartbeatCase({
       tmpPrefix: "openclaw-exec-untrusted-relay-",
