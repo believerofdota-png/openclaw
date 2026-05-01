@@ -8,7 +8,9 @@ import { getActivePluginRegistry } from "./runtime.js";
 function normalizeDerivedEventFields(
   value: Pick<PluginHookBeforeToolCallEvent, "derivedPaths"> | undefined,
 ): Pick<PluginHookBeforeToolCallEvent, "derivedPaths"> {
-  return Array.isArray(value?.derivedPaths) ? { derivedPaths: value.derivedPaths } : {};
+  return Array.isArray(value?.derivedPaths)
+    ? { derivedPaths: Object.freeze([...value.derivedPaths]) }
+    : {};
 }
 
 export async function runTrustedToolPolicies(
@@ -25,9 +27,7 @@ export async function runTrustedToolPolicies(
   let hasAdjustedParams = false;
   let approval: PluginHookBeforeToolCallResult["requireApproval"];
   const { derivedPaths, ...eventWithoutDerivedPaths } = event;
-  let currentDerivedEvent: Pick<PluginHookBeforeToolCallEvent, "derivedPaths"> = derivedPaths
-    ? { derivedPaths }
-    : {};
+  let currentDerivedEvent = normalizeDerivedEventFields({ derivedPaths });
   const buildEvent = (): PluginHookBeforeToolCallEvent => {
     return {
       ...eventWithoutDerivedPaths,
