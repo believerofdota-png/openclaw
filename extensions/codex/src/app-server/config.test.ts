@@ -22,6 +22,7 @@ describe("Codex app-server config", () => {
           sandbox: "danger-full-access",
           approvalsReviewer: "guardian_subagent",
           serviceTier: "flex",
+          reasoningSummary: "concise",
         },
       },
       env: {
@@ -36,6 +37,7 @@ describe("Codex app-server config", () => {
         sandbox: "danger-full-access",
         approvalsReviewer: "guardian_subagent",
         serviceTier: "flex",
+        reasoningSummary: "concise",
         start: expect.objectContaining({
           transport: "websocket",
           url: "ws://127.0.0.1:39175",
@@ -98,6 +100,25 @@ describe("Codex app-server config", () => {
       }),
     );
     expect(runtime).not.toHaveProperty("serviceTier");
+  });
+
+  it("drops invalid reasoning summary modes without discarding the rest of the config", () => {
+    const runtime = resolveCodexAppServerRuntimeOptions({
+      pluginConfig: {
+        appServer: {
+          approvalPolicy: "on-request",
+          reasoningSummary: "verbose",
+        },
+      },
+      env: {},
+    });
+
+    expect(runtime).toEqual(
+      expect.objectContaining({
+        approvalPolicy: "on-request",
+      }),
+    );
+    expect(runtime).not.toHaveProperty("reasoningSummary");
   });
 
   it("rejects malformed plugin config instead of treating freeform strings as control values", () => {

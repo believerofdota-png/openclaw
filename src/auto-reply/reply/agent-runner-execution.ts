@@ -1504,6 +1504,7 @@ export async function runAgentTurnWithFallback(params: {
                       kind: readStringValue(evt.data.kind),
                       title: readStringValue(evt.data.title),
                       name: readStringValue(evt.data.name),
+                      meta: readStringValue(evt.data.meta),
                       phase: readStringValue(evt.data.phase),
                       status: readStringValue(evt.data.status),
                       summary: readStringValue(evt.data.summary),

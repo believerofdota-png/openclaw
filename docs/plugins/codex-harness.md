@@ -596,6 +596,7 @@ Supported `appServer` fields:
 | `sandbox`           | `"danger-full-access"`                   | Native Codex sandbox mode sent to thread start/resume.                                                                                                                                                                               |
 | `approvalsReviewer` | `"user"`                                 | Use `"auto_review"` to let Codex review native approval prompts. `guardian_subagent` remains a legacy alias.                                                                                                                         |
 | `serviceTier`       | unset                                    | Optional Codex app-server service tier: `"fast"`, `"flex"`, or `null`. Invalid legacy values are ignored.                                                                                                                            |
+| `reasoningSummary`  | unset                                    | Optional Codex app-server reasoning summary mode sent to turns: `"auto"`, `"concise"`, `"detailed"`, `"none"`, or `null`. Keep unset to preserve Codex's default summary behavior.                                                   |
 
 OpenClaw-owned dynamic tool calls are bounded independently from
 `appServer.requestTimeoutMs`: each Codex `item/tool/call` request must receive

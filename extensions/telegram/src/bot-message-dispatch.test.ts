@@ -747,6 +747,61 @@ describe("dispatchTelegramMessage draft streaming", () => {
     );
   });
 
+  it("prefers structured tool names over generic item titles in Telegram progress", async () => {
+    const draftStream = createDraftStream();
+    createTelegramDraftStream.mockReturnValue(draftStream);
+    dispatchReplyWithBufferedBlockDispatcher.mockImplementation(async ({ replyOptions }) => {
+      await replyOptions?.onItemEvent?.({
+        kind: "tool",
+        title: "Tool",
+        name: "read",
+        meta: "from README.md",
+      });
+      return { queuedFinal: false };
+    });
+
+    await dispatchWithContext({ context: createContext(), streamMode: "partial" });
+
+    expect(draftStream.update).toHaveBeenCalledWith("Working…\n• `tool: read from README.md`");
+  });
+
+  it("uses structured command metadata and keeps Codex reasoning activity visible", async () => {
+    const draftStream = createDraftStream();
+    createTelegramDraftStream.mockReturnValue(draftStream);
+    dispatchReplyWithBufferedBlockDispatcher.mockImplementation(async ({ replyOptions }) => {
+      await replyOptions?.onItemEvent?.({
+        kind: "command",
+        title: "Command",
+        name: "bash",
+        meta: "pnpm test extensions/telegram",
+        phase: "start",
+        status: "running",
+      });
+      await replyOptions?.onItemEvent?.({
+        kind: "analysis",
+        title: "Reasoning",
+        phase: "start",
+        status: "running",
+      });
+      await replyOptions?.onItemEvent?.({
+        kind: "command",
+        title: "Command",
+        name: "bash",
+        meta: "pnpm test extensions/telegram",
+        phase: "end",
+        status: "completed",
+      });
+      return { queuedFinal: false };
+    });
+
+    await dispatchWithContext({ context: createContext(), streamMode: "partial" });
+
+    expect(draftStream.update).toHaveBeenCalledWith(
+      "Working…\n• `command: pnpm test extensions/telegram`\n• `reasoning`",
+    );
+    expect(draftStream.update).toHaveBeenCalledTimes(2);
+  });
+
   it("suppresses Telegram tool progress when explicitly disabled", async () => {
     const draftStream = createDraftStream();
     createTelegramDraftStream.mockReturnValue(draftStream);

@@ -179,6 +179,7 @@ export function buildTurnStartParams(
     sandboxPolicy: codexSandboxPolicyForTurn(options.appServer.sandbox, options.cwd),
     model: params.modelId,
     ...(options.appServer.serviceTier ? { serviceTier: options.appServer.serviceTier } : {}),
+    ...(options.appServer.reasoningSummary ? { summary: options.appServer.reasoningSummary } : {}),
     effort: resolveReasoningEffort(params.thinkLevel, params.modelId),
   };
 }

@@ -133,6 +133,10 @@
             "enum": ["user", "auto_review", "guardian_subagent"]
           },
           "serviceTier": { "type": ["string", "null"], "enum": ["fast", "flex", null] },
+          "reasoningSummary": {
+            "type": ["string", "null"],
+            "enum": ["auto", "concise", "detailed", "none", null]
+          },
           "defaultWorkspaceDir": {
             "type": "string"
           }
@@ -268,6 +272,11 @@
     "appServer.serviceTier": {
       "label": "Service Tier",
       "help": "Optional Codex app-server service tier. Use fast, flex, or null.",
+      "advanced": true
+    },
+    "appServer.reasoningSummary": {
+      "label": "Reasoning Summary",
+      "help": "Optional Codex app-server reasoning summary mode sent on turns. Use auto, concise, detailed, none, or null.",
       "advanced": true
     },
     "appServer.defaultWorkspaceDir": {

@@ -487,6 +487,42 @@ export const dispatchTelegramMessage = async ({
     answerLane.lastPartialText = previewText;
     answerLane.stream.update(previewText);
   };
+  const formatItemProgress = (payload: {
+    kind?: string;
+    title?: string;
+    name?: string;
+    meta?: string;
+    phase?: string;
+    status?: string;
+    summary?: string;
+    progressText?: string;
+  }): string | undefined => {
+    if (payload.phase === "end" || payload.status === "completed") {
+      return undefined;
+    }
+    const progressText = payload.progressText?.trim() || payload.summary?.trim();
+    if (progressText) {
+      return progressText;
+    }
+    const name = payload.name?.trim();
+    const meta = payload.meta?.trim();
+    switch (payload.kind) {
+      case "tool":
+        return name ? `tool: ${name}${meta ? ` ${meta}` : ""}` : undefined;
+      case "command":
+        return meta ? `command: ${meta}` : name ? `command: ${name}` : undefined;
+      case "patch":
+        return meta ? `patch: ${meta}` : name ? `patch: ${name}` : "patch";
+      case "search":
+        return meta ? `search: ${meta}` : name ? `search: ${name}` : "search";
+      case "analysis": {
+        const title = payload.title?.trim();
+        return title && /^reasoning$/iu.test(title) ? "reasoning" : title;
+      }
+      default:
+        return payload.title?.trim() || name;
+    }
+  };
   let splitReasoningOnNextStream = false;
   let skipNextAnswerMessageStartRotation = false;
   let pendingCompactionReplayBoundary = false;
@@ -1106,9 +1142,7 @@ export const dispatchTelegramMessage = async ({
                     pushPreviewToolProgress(toolName ? `tool: ${toolName}` : "tool running");
                   },
                   onItemEvent: async (payload) => {
-                    pushPreviewToolProgress(
-                      payload.progressText ?? payload.summary ?? payload.title ?? payload.name,
-                    );
+                    pushPreviewToolProgress(formatItemProgress(payload));
                   },
                   onPlanUpdate: async (payload) => {
                     if (payload.phase !== "update") {
