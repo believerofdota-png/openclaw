@@ -1,3 +1,4 @@
+export { mergeModelCatalogRowsByAuthority } from "./authority.js";
 export {
   buildModelCatalogMergeKey,
   buildModelCatalogRef,
@@ -8,13 +9,26 @@ export {
   normalizeModelCatalogProviderRows,
   normalizeModelCatalogRows,
 } from "./normalize.js";
-export { planManifestModelCatalogRows } from "./manifest-planner.js";
+export {
+  loadOpenClawProviderIndex,
+  normalizeOpenClawProviderIndex,
+} from "./provider-index/index.js";
+export {
+  planManifestModelCatalogRows,
+  planManifestModelCatalogSuppressions,
+} from "./manifest-planner.js";
+export { planProviderIndexModelCatalogRows } from "./provider-index-planner.js";
+export type {
+  ProviderIndexModelCatalogPlan,
+  ProviderIndexModelCatalogPlanEntry,
+} from "./provider-index-planner.js";
 export type {
   ManifestModelCatalogConflict,
   ManifestModelCatalogPlan,
   ManifestModelCatalogPlanEntry,
   ManifestModelCatalogPlugin,
   ManifestModelCatalogRegistry,
+  ManifestModelCatalogSuppressionEntry,
 } from "./manifest-planner.js";
 export type {
   ModelCatalog,
@@ -30,3 +44,10 @@ export type {
   ModelCatalogTieredCost,
   NormalizedModelCatalogRow,
 } from "./types.js";
+export type {
+  OpenClawProviderIndex,
+  OpenClawProviderIndexPluginInstall,
+  OpenClawProviderIndexPlugin,
+  OpenClawProviderIndexProviderAuthChoice,
+  OpenClawProviderIndexProvider,
+} from "./provider-index/index.js";

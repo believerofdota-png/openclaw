@@ -1,8 +1,8 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { importFreshModule } from "openclaw/plugin-sdk/test-fixtures";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { importFreshModule } from "../../../test/helpers/import-fresh.ts";
 import {
   isJavaScriptModulePath,
   resolveCompiledBundledModulePath,
@@ -70,6 +70,7 @@ describe("channel plugin module loader helpers", () => {
 
   it("uses native require for eligible JavaScript modules before falling back to Jiti", async () => {
     const createJiti = vi.fn(() => vi.fn(() => ({ ok: false })));
+    vi.resetModules();
     vi.doMock("jiti", () => ({
       createJiti,
     }));
@@ -92,8 +93,9 @@ describe("channel plugin module loader helpers", () => {
     expect(createJiti).not.toHaveBeenCalled();
   });
 
-  it("keeps Windows dist loads off Jiti native import", async () => {
+  it("creates the runtime-supported Jiti boundary for Windows dist loads", async () => {
     const createJiti = vi.fn(() => vi.fn(() => ({ ok: true })));
+    vi.resetModules();
     vi.doMock("jiti", () => ({
       createJiti,
     }));
@@ -107,15 +109,15 @@ describe("channel plugin module loader helpers", () => {
       const rootDir = createTempDir();
       const modulePath = path.join(rootDir, "dist", "extensions", "demo", "index.js");
       fs.mkdirSync(path.dirname(modulePath), { recursive: true });
-      fs.writeFileSync(modulePath, "export {};\n", "utf8");
+      fs.writeFileSync(modulePath, "export const ok = true;\n", "utf8");
 
-      expect(
-        loaderModule.loadChannelPluginModule({
-          modulePath,
-          rootDir,
-          shouldTryNativeRequire: () => false,
-        }),
-      ).toEqual({ ok: true });
+      const loaded = loaderModule.loadChannelPluginModule({
+        modulePath,
+        rootDir,
+        shouldTryNativeRequire: () => false,
+      });
+
+      expect(loaded).toMatchObject({ ok: true });
       expect(createJiti).toHaveBeenCalledWith(
         expect.any(String),
         expect.objectContaining({
