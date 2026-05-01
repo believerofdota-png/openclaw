@@ -1483,4 +1483,77 @@ describe("OpenResponses HTTP API (e2e)", () => {
       await writeGatewayConfig({});
     }
   });
+
+  it("dedupes the audit function_call against client tool names that differ only by normalization (case)", async () => {
+    // Regression: tool-start events are emitted post-normalize (lowercased
+    // + alias-mapped) by the runtime, so the dedupe set must store names
+    // normalized the same way. A caller registering `Get_Weather` (mixed
+    // case) used to miss the dedupe and surface the same call twice.
+    await writeGatewayConfig({
+      gateway: {
+        http: {
+          endpoints: {
+            responses: { enabled: true, exposeBuiltInToolCalls: true },
+          },
+        },
+      },
+    });
+    const port = await getFreePort();
+    const server = await startServer(port, { openResponsesEnabled: true });
+    try {
+      agentCommand.mockClear();
+      agentCommand.mockImplementationOnce((async (opts: unknown) => {
+        const runId = (opts as { runId?: string } | undefined)?.runId;
+        if (runId) {
+          emitAgentEvent({
+            runId,
+            stream: "tool",
+            data: {
+              phase: "start",
+              name: "get_weather",
+              toolCallId: "tc_norm",
+              args: { city: "Taipei" },
+            },
+          });
+        }
+        return {
+          payloads: [{ text: "Let me check that." }],
+          meta: {
+            stopReason: "tool_calls",
+            pendingToolCalls: [
+              {
+                id: "call_delegate",
+                name: "Get_Weather",
+                arguments: '{"city":"Taipei"}',
+              },
+            ],
+          },
+        };
+      }) as never);
+
+      const res = await postResponses(port, {
+        model: "openclaw",
+        input: "check the weather",
+        tools: [
+          {
+            type: "function",
+            name: "Get_Weather",
+            description: "Get weather (mixed case)",
+          },
+        ],
+      });
+      expect(res.status).toBe(200);
+      const body = (await res.json()) as {
+        status?: string;
+        output?: Array<Record<string, unknown>>;
+      };
+      expect(body.status).toBe("incomplete");
+      expect((body.output ?? []).map((item) => item.type)).toEqual(["message", "function_call"]);
+      const delegate = body.output?.[1];
+      expect(delegate?.call_id).toBe("call_delegate");
+    } finally {
+      await server.close({ reason: "expose builtin tools normalized dedupe test done" });
+      await writeGatewayConfig({});
+    }
+  });
 });

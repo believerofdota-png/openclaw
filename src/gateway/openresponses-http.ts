@@ -11,6 +11,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import type { ImageContent } from "../agents/command/types.js";
 import type { ClientToolDefinition } from "../agents/pi-embedded-runner/run/params.js";
 import { isClientToolNameConflictError } from "../agents/pi-tool-definition-adapter.js";
+import { normalizeToolName } from "../agents/tool-policy.js";
 import { createDefaultDeps } from "../cli/deps.js";
 import type { CliDeps } from "../cli/deps.types.js";
 import { agentCommandFromIngress } from "../commands/agent.js";
@@ -313,6 +314,13 @@ function stringifyToolArgs(args: unknown): string {
  *  - events with a missing/empty tool name or `toolCallId` (call_id stability
  *    matters for clients correlating audit items, so synthesizing one is
  *    worse than dropping the event).
+ *
+ * Dedupe note: the runtime applies `normalizeToolName` (lowercase + alias
+ * mapping like `bash` -> `exec`) before emitting tool-start events. This
+ * function therefore normalizes the event name on lookup, and callers must
+ * normalize the entries they put into `clientToolNames` too. Otherwise a
+ * caller passing `{ name: "Get_Weather" }` (case mismatch) or `{ name: "bash" }`
+ * (alias) would miss the dedupe and surface the same call twice.
  */
 function tryCaptureBuiltInToolCall(params: {
   evt: { runId: string; stream: string; data?: Record<string, unknown> };
@@ -324,7 +332,7 @@ function tryCaptureBuiltInToolCall(params: {
     return null;
   }
   const name = typeof evt.data.name === "string" ? evt.data.name.trim() : "";
-  if (!name || clientToolNames.has(name)) {
+  if (!name || clientToolNames.has(normalizeToolName(name))) {
     return null;
   }
   const rawToolCallId = evt.data.toolCallId;
@@ -745,10 +753,12 @@ export async function handleOpenResponsesHttpRequest(
       : undefined;
 
   const exposeBuiltInToolCalls = opts.config?.exposeBuiltInToolCalls === true;
+  // Tool-start events are emitted with normalizeToolName applied (lowercase +
+  // alias mapping like `bash` -> `exec`), so dedupe must compare normalized.
   const clientToolNameSet = new Set<string>(
     resolvedClientTools
-      .map((tool) => tool.function?.name?.trim())
-      .filter((name): name is string => typeof name === "string" && name.length > 0),
+      .map((tool) => normalizeToolName(tool.function?.name ?? ""))
+      .filter((name): name is string => name.length > 0),
   );
 
   if (!stream) {
