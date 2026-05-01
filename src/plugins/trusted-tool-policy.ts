@@ -1,3 +1,4 @@
+import { isPlainObject } from "../utils.js";
 import type {
   PluginHookBeforeToolCallEvent,
   PluginHookBeforeToolCallResult,
@@ -5,16 +6,42 @@ import type {
 } from "./hook-types.js";
 import { getActivePluginRegistry } from "./runtime.js";
 
+export function hasTrustedToolPolicies(): boolean {
+  return (getActivePluginRegistry()?.trustedToolPolicies?.length ?? 0) > 0;
+}
+
+function normalizeDerivedEventFields(
+  value: Pick<PluginHookBeforeToolCallEvent, "derivedPaths"> | undefined,
+): Pick<PluginHookBeforeToolCallEvent, "derivedPaths"> {
+  return Array.isArray(value?.derivedPaths)
+    ? { derivedPaths: Object.freeze([...value.derivedPaths]) }
+    : {};
+}
+
 export async function runTrustedToolPolicies(
   event: PluginHookBeforeToolCallEvent,
   ctx: PluginHookToolContext,
+  options?: {
+    deriveEvent?: (
+      params: Record<string, unknown>,
+    ) => Pick<PluginHookBeforeToolCallEvent, "derivedPaths">;
+  },
 ): Promise<PluginHookBeforeToolCallResult | undefined> {
   const policies = getActivePluginRegistry()?.trustedToolPolicies ?? [];
   let adjustedParams = event.params;
   let hasAdjustedParams = false;
   let approval: PluginHookBeforeToolCallResult["requireApproval"];
+  const { derivedPaths, ...eventWithoutDerivedPaths } = event;
+  let currentDerivedEvent = normalizeDerivedEventFields({ derivedPaths });
+  const buildEvent = (): PluginHookBeforeToolCallEvent => {
+    return {
+      ...eventWithoutDerivedPaths,
+      params: adjustedParams,
+      ...currentDerivedEvent,
+    };
+  };
   for (const registration of policies) {
-    const decision = await registration.policy.evaluate({ ...event, params: adjustedParams }, ctx);
+    const decision = await registration.policy.evaluate(buildEvent(), ctx);
     if (!decision) {
       continue;
     }
@@ -36,9 +63,10 @@ export async function runTrustedToolPolicies(
     // pipeline) — it does NOT short-circuit the policy chain. Params and
     // approvals are remembered so later trusted policies can still inspect or
     // block the final call.
-    if ("params" in decision && decision.params) {
+    if ("params" in decision && isPlainObject(decision.params)) {
       adjustedParams = decision.params;
       hasAdjustedParams = true;
+      currentDerivedEvent = normalizeDerivedEventFields(options?.deriveEvent?.(adjustedParams));
     }
     if ("requireApproval" in decision && decision.requireApproval && !approval) {
       approval = decision.requireApproval;
