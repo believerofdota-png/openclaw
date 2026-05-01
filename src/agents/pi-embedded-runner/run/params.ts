@@ -18,6 +18,7 @@ import type {
 import type { SkillSnapshot } from "../../skills.js";
 import type { SilentReplyPromptMode } from "../../system-prompt.types.js";
 import type { PromptMode } from "../../system-prompt.types.js";
+import type { MemoryOnlyEmbeddedTrace } from "../types.js";
 import type { AuthProfileFailurePolicy } from "./auth-profile-failure-policy.types.js";
 export type { ClientToolDefinition } from "../../command/shared-types.js";
 
@@ -152,6 +153,7 @@ export type RunEmbeddedPiAgentParams = {
     data: Record<string, unknown>;
     sessionKey?: string;
   }) => void;
+  onMemoryOnlyTrace?: (trace: MemoryOnlyEmbeddedTrace) => void;
   lane?: string;
   enqueue?: CommandQueueEnqueueFn;
   extraSystemPrompt?: string;

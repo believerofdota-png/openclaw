@@ -192,6 +192,7 @@ function normalizeEmbeddedRunAttemptResult(
     messagingToolSentMediaUrls?: EmbeddedRunAttemptForRunner["messagingToolSentMediaUrls"] | null;
     messagingToolSentTargets?: EmbeddedRunAttemptForRunner["messagingToolSentTargets"] | null;
     itemLifecycle?: EmbeddedRunAttemptForRunner["itemLifecycle"] | null;
+    memoryOnlyTrace?: EmbeddedRunAttemptForRunner["memoryOnlyTrace"] | null;
   };
   return {
     ...attempt,
@@ -206,6 +207,7 @@ function normalizeEmbeddedRunAttemptResult(
       completedCount: 0,
       activeCount: 0,
     },
+    memoryOnlyTrace: raw.memoryOnlyTrace ?? undefined,
     replayMetadata: resolveAttemptReplayMetadata(raw),
   };
 }
@@ -2035,6 +2037,7 @@ export async function runEmbeddedPiAgent(
                 replayInvalid,
                 livenessState,
                 toolSummary: attemptToolSummary,
+                memoryOnlyTrace: attempt.memoryOnlyTrace,
                 ...(failureSignal ? { failureSignal } : {}),
                 agentHarnessResultClassification: attempt.agentHarnessResultClassification,
               },
@@ -2499,6 +2502,7 @@ export async function runEmbeddedPiAgent(
                 ...(params.blockReplyBreak ? { blockStreaming: params.blockReplyBreak } : {}),
               },
               toolSummary: attemptToolSummary,
+              memoryOnlyTrace: attempt.memoryOnlyTrace,
               ...(failureSignal ? { failureSignal } : {}),
               completion: {
                 ...(stopReason ? { stopReason } : {}),

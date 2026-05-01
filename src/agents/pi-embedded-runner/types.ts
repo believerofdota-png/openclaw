@@ -107,6 +107,20 @@ export type ContextManagementTrace = {
   postCompactionContextInjected?: boolean;
 };
 
+export type MemoryOnlyEmbeddedTrace = {
+  phase?: string;
+  timeoutPhase?: string;
+  setupCompleteMs?: number;
+  promptSubmittedMs?: number;
+  firstAssistantEventMs?: number;
+  firstMemoryToolCallMs?: number;
+  firstMemoryToolResultMs?: number;
+  finalAssistantPayloadMs?: number;
+  memoryToolCalls?: number;
+  memoryToolResults?: number;
+  memoryToolErrors?: number;
+};
+
 export type EmbeddedRunLivenessState = "working" | "paused" | "blocked" | "abandoned";
 
 export type EmbeddedRunFailureSignal = {
@@ -155,6 +169,7 @@ export type EmbeddedPiRunMeta = {
   toolSummary?: ToolSummaryTrace;
   completion?: CompletionTrace;
   contextManagement?: ContextManagementTrace;
+  memoryOnlyTrace?: MemoryOnlyEmbeddedTrace;
 };
 
 export type EmbeddedPiRunResult = {

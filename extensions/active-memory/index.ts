@@ -12,8 +12,6 @@ import {
   resolveDefaultModelForAgent,
 } from "openclaw/plugin-sdk/agent-runtime";
 import type { OpenClawConfig } from "openclaw/plugin-sdk/config-types";
-import type { MemorySearchResult } from "openclaw/plugin-sdk/memory-core-host-engine-storage";
-import { getActiveMemorySearchManager } from "openclaw/plugin-sdk/memory-host-search";
 import {
   resolveLivePluginConfigObject,
   resolvePluginConfigObject,
@@ -47,8 +45,6 @@ const DEFAULT_PARTIAL_TRANSCRIPT_MAX_CHARS = 32_000;
 const DEFAULT_TRANSCRIPT_READ_MAX_LINES = 2_000;
 const DEFAULT_TRANSCRIPT_READ_MAX_BYTES = 50 * 1024 * 1024;
 const TIMEOUT_PARTIAL_DATA_GRACE_MS = 50;
-const DIRECT_RECALL_FALLBACK_DELAY_MS = 750;
-const DIRECT_RECALL_MAX_RESULTS = 4;
 
 const NO_RECALL_VALUES = new Set([
   "",
@@ -167,6 +163,17 @@ type ActiveMemorySearchDebug = {
   fallback?: string;
   searchMs?: number;
   hits?: number;
+  phase?: string;
+  timeoutPhase?: string;
+  setupCompleteMs?: number;
+  promptSubmittedMs?: number;
+  firstAssistantEventMs?: number;
+  firstMemoryToolCallMs?: number;
+  firstMemoryToolResultMs?: number;
+  finalAssistantPayloadMs?: number;
+  memoryToolCalls?: number;
+  memoryToolResults?: number;
+  memoryToolErrors?: number;
   warning?: string;
   action?: string;
   error?: string;
@@ -385,31 +392,6 @@ function resolveQmdSearchMode(value: unknown): ActiveMemoryQmdSearchMode {
     return value;
   }
   return DEFAULT_QMD_SEARCH_MODE;
-}
-
-function resolveMemorySearchQmdMode(
-  mode: ActiveMemoryQmdSearchMode,
-): "query" | "search" | "vsearch" | undefined {
-  return mode === "inherit" ? undefined : mode;
-}
-
-function delay(ms: number, signal?: AbortSignal): Promise<void> {
-  if (ms <= 0 || signal?.aborted) {
-    return signal?.aborted ? Promise.reject(signal.reason) : Promise.resolve();
-  }
-  return new Promise<void>((resolve, reject) => {
-    const cleanup = () => signal?.removeEventListener("abort", onAbort);
-    const timer = setTimeout(() => {
-      cleanup();
-      resolve();
-    }, ms);
-    const onAbort = () => {
-      clearTimeout(timer);
-      cleanup();
-      reject(signal?.reason ?? new Error("aborted"));
-    };
-    signal?.addEventListener("abort", onAbort, { once: true });
-  });
 }
 
 function hasDeprecatedModelFallbackPolicy(pluginConfig: unknown): boolean {
@@ -1304,6 +1286,37 @@ function buildPersistedDebugSummary(result: ActiveRecallResult): string | null {
   return result.summary;
 }
 
+function formatActiveMemoryTraceForLog(searchDebug: ActiveMemorySearchDebug | undefined): string {
+  if (!searchDebug) {
+    return "";
+  }
+  const parts: string[] = [];
+  const phase = sanitizeDebugText(searchDebug.phase ?? "");
+  if (phase) {
+    parts.push(`phase=${phase}`);
+  }
+  const timeoutPhase = sanitizeDebugText(searchDebug.timeoutPhase ?? "");
+  if (timeoutPhase) {
+    parts.push(`timeoutPhase=${timeoutPhase}`);
+  }
+  for (const [label, value] of [
+    ["setupMs", searchDebug.setupCompleteMs],
+    ["promptMs", searchDebug.promptSubmittedMs],
+    ["assistantMs", searchDebug.firstAssistantEventMs],
+    ["toolCallMs", searchDebug.firstMemoryToolCallMs],
+    ["toolResultMs", searchDebug.firstMemoryToolResultMs],
+    ["finalMs", searchDebug.finalAssistantPayloadMs],
+    ["toolCalls", searchDebug.memoryToolCalls],
+    ["toolResults", searchDebug.memoryToolResults],
+    ["toolErrors", searchDebug.memoryToolErrors],
+  ] as const) {
+    if (typeof value === "number" && Number.isFinite(value)) {
+      parts.push(`${label}=${Math.max(0, Math.round(value))}`);
+    }
+  }
+  return parts.length > 0 ? ` ${parts.join(" ")}` : "";
+}
+
 function buildPluginDebugLine(params: {
   summary?: string | null;
   searchDebug?: ActiveMemorySearchDebug;
@@ -1337,6 +1350,29 @@ function buildPluginDebugLine(params: {
   }
   if (typeof params.searchDebug?.hits === "number" && Number.isFinite(params.searchDebug.hits)) {
     debugParts.push(`hits=${Math.max(0, Math.floor(params.searchDebug.hits))}`);
+  }
+  const phase = sanitizeDebugText(params.searchDebug?.phase ?? "");
+  if (phase) {
+    debugParts.push(`phase=${phase}`);
+  }
+  const timeoutPhase = sanitizeDebugText(params.searchDebug?.timeoutPhase ?? "");
+  if (timeoutPhase) {
+    debugParts.push(`timeoutPhase=${timeoutPhase}`);
+  }
+  for (const [label, value] of [
+    ["setupMs", params.searchDebug?.setupCompleteMs],
+    ["promptMs", params.searchDebug?.promptSubmittedMs],
+    ["assistantMs", params.searchDebug?.firstAssistantEventMs],
+    ["toolCallMs", params.searchDebug?.firstMemoryToolCallMs],
+    ["toolResultMs", params.searchDebug?.firstMemoryToolResultMs],
+    ["finalMs", params.searchDebug?.finalAssistantPayloadMs],
+    ["toolCalls", params.searchDebug?.memoryToolCalls],
+    ["toolResults", params.searchDebug?.memoryToolResults],
+    ["toolErrors", params.searchDebug?.memoryToolErrors],
+  ] as const) {
+    if (typeof value === "number" && Number.isFinite(value)) {
+      debugParts.push(`${label}=${Math.max(0, Math.round(value))}`);
+    }
   }
   const prefix = debugParts.join(" ");
   const warningAction =
@@ -1596,16 +1632,28 @@ function normalizeSearchDebug(value: unknown): ActiveMemorySearchDebug | undefin
   if (!debug) {
     return undefined;
   }
+  const numberField = (name: string): number | undefined => {
+    const raw = debug[name];
+    return typeof raw === "number" && Number.isFinite(raw) ? raw : undefined;
+  };
   const normalized: ActiveMemorySearchDebug = {
     backend: normalizeOptionalString(debug.backend),
     configuredMode: normalizeOptionalString(debug.configuredMode),
     effectiveMode: normalizeOptionalString(debug.effectiveMode),
     fallback: normalizeOptionalString(debug.fallback),
-    searchMs:
-      typeof debug.searchMs === "number" && Number.isFinite(debug.searchMs)
-        ? debug.searchMs
-        : undefined,
-    hits: typeof debug.hits === "number" && Number.isFinite(debug.hits) ? debug.hits : undefined,
+    searchMs: numberField("searchMs"),
+    hits: numberField("hits"),
+    phase: normalizeOptionalString(debug.phase),
+    timeoutPhase: normalizeOptionalString(debug.timeoutPhase),
+    setupCompleteMs: numberField("setupCompleteMs"),
+    promptSubmittedMs: numberField("promptSubmittedMs"),
+    firstAssistantEventMs: numberField("firstAssistantEventMs"),
+    firstMemoryToolCallMs: numberField("firstMemoryToolCallMs"),
+    firstMemoryToolResultMs: numberField("firstMemoryToolResultMs"),
+    finalAssistantPayloadMs: numberField("finalAssistantPayloadMs"),
+    memoryToolCalls: numberField("memoryToolCalls"),
+    memoryToolResults: numberField("memoryToolResults"),
+    memoryToolErrors: numberField("memoryToolErrors"),
     warning: normalizeOptionalString(debug.warning) ?? normalizeOptionalString(debug.reason),
     action: normalizeOptionalString(debug.action),
     error: normalizeOptionalString(debug.error),
@@ -1616,6 +1664,17 @@ function normalizeSearchDebug(value: unknown): ActiveMemorySearchDebug | undefin
     normalized.fallback ||
     typeof normalized.searchMs === "number" ||
     typeof normalized.hits === "number" ||
+    normalized.phase ||
+    normalized.timeoutPhase ||
+    typeof normalized.setupCompleteMs === "number" ||
+    typeof normalized.promptSubmittedMs === "number" ||
+    typeof normalized.firstAssistantEventMs === "number" ||
+    typeof normalized.firstMemoryToolCallMs === "number" ||
+    typeof normalized.firstMemoryToolResultMs === "number" ||
+    typeof normalized.finalAssistantPayloadMs === "number" ||
+    typeof normalized.memoryToolCalls === "number" ||
+    typeof normalized.memoryToolResults === "number" ||
+    typeof normalized.memoryToolErrors === "number" ||
     normalized.warning ||
     normalized.action ||
     normalized.error
@@ -1630,96 +1689,11 @@ function readActiveMemorySearchDebugFromRunResult(
   const meta = asRecord(record?.meta);
   return (
     normalizeSearchDebug(meta?.activeMemorySearchDebug) ??
+    normalizeSearchDebug(meta?.memoryOnlyTrace) ??
     normalizeSearchDebug(meta?.memorySearchDebug) ??
     normalizeSearchDebug(record?.activeMemorySearchDebug) ??
     normalizeSearchDebug(record?.memorySearchDebug)
   );
-}
-
-function formatDirectMemorySearchSummary(params: {
-  results: MemorySearchResult[];
-  maxChars: number;
-}): string {
-  const parts: string[] = [];
-  const seen = new Set<string>();
-  for (const result of params.results) {
-    const snippet = sanitizeDebugText(result.snippet);
-    if (!snippet || seen.has(snippet)) {
-      continue;
-    }
-    seen.add(snippet);
-    const source = sanitizeDebugText(
-      `${result.path}:${Math.max(1, Math.floor(result.startLine))}-${Math.max(
-        1,
-        Math.floor(result.endLine),
-      )}`,
-    );
-    parts.push(source ? `${snippet} (${source})` : snippet);
-    const joined = parts.join(" ");
-    if (joined.length >= params.maxChars) {
-      return joined.slice(0, params.maxChars).trim();
-    }
-  }
-  return parts.join(" ").slice(0, params.maxChars).trim();
-}
-
-async function runDirectMemoryRecall(params: {
-  config: ResolvedActiveRecallPluginConfig;
-  runtimeConfig: OpenClawConfig;
-  agentId: string;
-  sessionKey?: string;
-  query: string;
-}): Promise<RecallSubagentResult> {
-  const startedAt = Date.now();
-  const runtime = await getActiveMemorySearchManager({
-    cfg: params.runtimeConfig,
-    agentId: params.agentId,
-  });
-  if (!runtime.manager) {
-    return {
-      rawReply: "NONE",
-      searchDebug: {
-        error: runtime.error ?? "memory search unavailable",
-        warning: "Memory search is unavailable.",
-        action: "Check memory plugin status and retry.",
-      },
-    };
-  }
-  const runtimeDebug: Array<{
-    configuredMode?: string;
-    effectiveMode?: string;
-    fallback?: string;
-  }> = [];
-  const results = await runtime.manager.search(params.query, {
-    maxResults: DIRECT_RECALL_MAX_RESULTS,
-    sessionKey: params.sessionKey,
-    qmdSearchModeOverride: resolveMemorySearchQmdMode(params.config.qmd.searchMode),
-    sources: ["memory"],
-    onDebug: (debug) => {
-      runtimeDebug.push(debug);
-    },
-  });
-  const status = runtime.manager.status();
-  const latestDebug = runtimeDebug.at(-1);
-  const searchDebug: ActiveMemorySearchDebug = {
-    backend: status.backend,
-    configuredMode: latestDebug?.configuredMode,
-    effectiveMode:
-      status.backend === "qmd"
-        ? (latestDebug?.effectiveMode ?? latestDebug?.configuredMode)
-        : "n/a",
-    fallback: latestDebug?.fallback,
-    searchMs: Math.max(0, Date.now() - startedAt),
-    hits: results.length,
-  };
-  const summary = formatDirectMemorySearchSummary({
-    results,
-    maxChars: params.config.maxSummaryChars,
-  });
-  return {
-    rawReply: summary || "NONE",
-    searchDebug,
-  };
 }
 
 function extractAssistantTextFromSessionRecord(value: unknown): string {
@@ -1861,6 +1835,10 @@ async function buildTimeoutRecallResult(params: {
       status: "timeout",
       elapsedMs: params.elapsedMs,
       summary: null,
+      searchDebug:
+        params.searchDebug ??
+        subagentPartialData.searchDebug ??
+        (params.sessionFile ? await readActiveMemorySearchDebug(params.sessionFile) : undefined),
     };
   }
   return {
@@ -2172,6 +2150,7 @@ async function runRecallSubagent(params: {
   modelRef?: { provider: string; model: string };
   abortSignal?: AbortSignal;
   onSessionFile?: (sessionFile: string) => void;
+  onMemoryOnlyTrace?: (trace: ActiveMemorySearchDebug) => void;
 }): Promise<RecallSubagentResult> {
   const workspaceDir = resolveAgentWorkspaceDir(params.api.config, params.agentId);
   const agentDir = resolveAgentDir(params.api.config, params.agentId);
@@ -2230,6 +2209,7 @@ async function runRecallSubagent(params: {
     messageProvider: params.messageProvider,
     channelId: params.channelId,
   });
+  let latestMemoryOnlyTrace: ActiveMemorySearchDebug | undefined;
 
   try {
     const embeddedConfig = applyActiveMemoryRuntimeConfigSnapshot(params.api.config, params.config);
@@ -2268,6 +2248,13 @@ async function runRecallSubagent(params: {
         authProfileFailurePolicy: "local",
         cleanupBundleMcpOnRunEnd: true,
         abortSignal: subagentAbort.signal,
+        onMemoryOnlyTrace: (trace) => {
+          const normalized = normalizeSearchDebug(trace);
+          if (normalized) {
+            latestMemoryOnlyTrace = normalized;
+            params.onMemoryOnlyTrace?.(normalized);
+          }
+        },
       });
       if (params.abortSignal?.aborted) {
         const reason = params.abortSignal.reason;
@@ -2298,9 +2285,9 @@ async function runRecallSubagent(params: {
       .catch(async (error) => {
         if (subagentAbort.signal.aborted) {
           const partialReply = await readPartialAssistantText(sessionFile);
-          const searchDebug = partialReply
-            ? await readActiveMemorySearchDebug(sessionFile)
-            : undefined;
+          const searchDebug =
+            (partialReply ? await readActiveMemorySearchDebug(sessionFile) : undefined) ??
+            latestMemoryOnlyTrace;
           attachPartialTimeoutData(error, partialReply, searchDebug);
         }
         throw error;
@@ -2308,55 +2295,13 @@ async function runRecallSubagent(params: {
       .finally(() => {
         params.abortSignal?.removeEventListener("abort", abortFromParent);
       });
-    const directAbort = new AbortController();
-    const abortDirectFromParent = () => directAbort.abort(params.abortSignal?.reason);
-    if (params.abortSignal?.aborted) {
-      abortDirectFromParent();
-    } else {
-      params.abortSignal?.addEventListener("abort", abortDirectFromParent, { once: true });
-    }
-    const directPromise = delay(DIRECT_RECALL_FALLBACK_DELAY_MS, directAbort.signal)
-      .then(() =>
-        runDirectMemoryRecall({
-          config: params.config,
-          runtimeConfig: embeddedConfig,
-          agentId: params.agentId,
-          sessionKey: parentSessionKey,
-          query: params.query,
-        }),
-      )
-      .catch((error): RecallSubagentResult => {
-        if (params.abortSignal?.aborted || directAbort.signal.aborted) {
-          throw error;
-        }
-        return {
-          rawReply: "NONE",
-          searchDebug: {
-            error: error instanceof Error ? error.message : String(error),
-            warning: "Direct memory search failed.",
-            action: "Check memory plugin status and retry.",
-          },
-        };
-      })
-      .finally(() => {
-        params.abortSignal?.removeEventListener("abort", abortDirectFromParent);
-      });
-    const first = await Promise.race([
-      embeddedPromise.then((result) => ({ source: "embedded" as const, result })),
-      directPromise.then((result) => ({ source: "direct" as const, result })),
-    ]);
-    if (first.source === "direct") {
-      subagentAbort.abort(new Error("direct memory recall completed"));
-      embeddedPromise.catch(() => undefined);
-    } else {
-      directAbort.abort(new Error("embedded memory recall completed"));
-      directPromise.catch(() => undefined);
-    }
-    return first.result;
+    return await embeddedPromise;
   } catch (error) {
     if (params.abortSignal?.aborted) {
       const partialReply = await readPartialAssistantText(sessionFile);
-      const searchDebug = partialReply ? await readActiveMemorySearchDebug(sessionFile) : undefined;
+      const searchDebug =
+        (partialReply ? await readActiveMemorySearchDebug(sessionFile) : undefined) ??
+        latestMemoryOnlyTrace;
       attachPartialTimeoutData(error, partialReply, searchDebug);
     }
     throw error;
@@ -2460,6 +2405,7 @@ async function maybeResolveActiveRecall(params: {
   const controller = new AbortController();
   const TIMEOUT_SENTINEL = Symbol("timeout");
   let sessionFile: string | undefined;
+  let latestMemoryOnlyTrace: ActiveMemorySearchDebug | undefined;
   const watchdogTimeoutMs = params.config.timeoutMs;
   const timeoutId = setTimeout(() => {
     controller.abort(new Error(`active-memory timeout after ${watchdogTimeoutMs}ms`));
@@ -2484,6 +2430,9 @@ async function maybeResolveActiveRecall(params: {
       onSessionFile: (value) => {
         sessionFile = value;
       },
+      onMemoryOnlyTrace: (trace) => {
+        latestMemoryOnlyTrace = trace;
+      },
     });
     // Silently catch late rejections after timeout so they don't become
     // unhandled promise rejections.
@@ -2497,10 +2446,11 @@ async function maybeResolveActiveRecall(params: {
         maxSummaryChars: params.config.maxSummaryChars,
         sessionFile,
         subagentPromise,
+        searchDebug: latestMemoryOnlyTrace,
       });
       if (params.config.logging) {
         params.api.logger.info?.(
-          `${logPrefix} done status=${result.status} elapsedMs=${String(result.elapsedMs)} summaryChars=${String(result.summary?.length ?? 0)}`,
+          `${logPrefix} done status=${result.status} elapsedMs=${String(result.elapsedMs)} summaryChars=${String(result.summary?.length ?? 0)}${formatActiveMemoryTraceForLog(result.searchDebug)}`,
         );
       }
       await persistPluginStatusLines({
@@ -2540,7 +2490,7 @@ async function maybeResolveActiveRecall(params: {
           };
     if (params.config.logging) {
       params.api.logger.info?.(
-        `${logPrefix} done status=${result.status} elapsedMs=${String(result.elapsedMs)} summaryChars=${String(result.summary?.length ?? 0)}`,
+        `${logPrefix} done status=${result.status} elapsedMs=${String(result.elapsedMs)} summaryChars=${String(result.summary?.length ?? 0)}${formatActiveMemoryTraceForLog(result.searchDebug)}`,
       );
     }
     await persistPluginStatusLines({
@@ -2572,7 +2522,7 @@ async function maybeResolveActiveRecall(params: {
       });
       if (params.config.logging) {
         params.api.logger.info?.(
-          `${logPrefix} done status=${result.status} elapsedMs=${String(result.elapsedMs)} summaryChars=${String(result.summary?.length ?? 0)}`,
+          `${logPrefix} done status=${result.status} elapsedMs=${String(result.elapsedMs)} summaryChars=${String(result.summary?.length ?? 0)}${formatActiveMemoryTraceForLog(result.searchDebug)}`,
         );
       }
       await persistPluginStatusLines({

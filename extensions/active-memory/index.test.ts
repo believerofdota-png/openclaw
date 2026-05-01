@@ -1,7 +1,6 @@
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import type { ActiveMemorySearchManagerResult } from "openclaw/plugin-sdk/memory-host-search";
 import type { OpenClawPluginApi } from "openclaw/plugin-sdk/plugin-entry";
 import { describe, expect, it, vi, beforeEach, afterEach } from "vitest";
 import plugin, { __testing } from "./index.js";
@@ -24,12 +23,6 @@ const hoisted = vi.hoisted(() => {
         updater(sessionStore);
       },
     ),
-    getActiveMemorySearchManager: vi.fn(
-      async (): Promise<ActiveMemorySearchManagerResult> => ({
-        manager: null,
-        error: "memory unavailable in test",
-      }),
-    ),
   };
 });
 
@@ -42,10 +35,6 @@ vi.mock("openclaw/plugin-sdk/session-store-runtime", async () => {
     updateSessionStore: hoisted.updateSessionStore,
   };
 });
-
-vi.mock("openclaw/plugin-sdk/memory-host-search", () => ({
-  getActiveMemorySearchManager: hoisted.getActiveMemorySearchManager,
-}));
 
 describe("active-memory plugin", () => {
   const hooks: Record<string, Function> = {};
@@ -139,10 +128,6 @@ describe("active-memory plugin", () => {
 
   beforeEach(async () => {
     vi.clearAllMocks();
-    hoisted.getActiveMemorySearchManager.mockResolvedValue({
-      manager: null,
-      error: "memory unavailable in test",
-    });
     stateDir = await fs.mkdtemp(path.join(os.tmpdir(), "openclaw-active-memory-test-"));
     configFile = {
       plugins: {
@@ -1789,33 +1774,14 @@ describe("active-memory plugin", () => {
     expect(lines.some((line) => line.includes("timeout_partial"))).toBe(false);
   });
 
-  it("falls back to direct memory search when the memory worker model stalls", async () => {
+  it("does not bypass a stalled memory worker with direct memory search", async () => {
     __testing.setMinimumTimeoutMsForTests(1);
     api.pluginConfig = {
       agents: ["main"],
-      timeoutMs: 5_000,
+      timeoutMs: 50,
       logging: true,
     };
     plugin.register(api as unknown as OpenClawPluginApi);
-    const search = vi.fn(async () => [
-      {
-        path: "memory/preferences.md",
-        startLine: 3,
-        endLine: 4,
-        score: 0.82,
-        snippet: "User prefers aisle seats and extra buffer over tight connections.",
-        source: "memory" as const,
-      },
-    ]);
-    hoisted.getActiveMemorySearchManager.mockResolvedValue({
-      manager: {
-        search,
-        readFile: vi.fn(async () => ({ path: "memory/preferences.md", text: "" })),
-        status: () => ({ backend: "qmd", provider: "qmd" }),
-        probeEmbeddingAvailability: vi.fn(async () => ({ ok: false })),
-        probeVectorAvailability: vi.fn(async () => false),
-      },
-    });
     runEmbeddedPiAgent.mockImplementationOnce(async () => await new Promise<never>(() => {}));
 
     const result = await hooks.before_prompt_build(
@@ -1828,14 +1794,50 @@ describe("active-memory plugin", () => {
       },
     );
 
-    expect(result).toEqual({
-      prependContext: expect.stringContaining("aisle seats"),
-    });
+    expect(result).toBeUndefined();
     expect(runEmbeddedPiAgent).toHaveBeenCalledTimes(1);
-    expect(search).toHaveBeenCalledWith(
-      expect.stringContaining("flight preferences"),
-      expect.objectContaining({ maxResults: 4, sources: ["memory"] }),
+    expect(runEmbeddedPiAgent).toHaveBeenCalledWith(
+      expect.objectContaining({
+        embeddedMode: "memory-only",
+        toolsAllow: ["memory_recall", "memory_search", "memory_get"],
+      }),
     );
+  });
+
+  it("persists memory-only phase debug when the subagent times out", async () => {
+    __testing.setMinimumTimeoutMsForTests(1);
+    api.pluginConfig = {
+      agents: ["main"],
+      timeoutMs: 50,
+      logging: true,
+    };
+    plugin.register(api as unknown as OpenClawPluginApi);
+    const sessionKey = "agent:main:timeout-phase-debug";
+    hoisted.sessionStore[sessionKey] = {
+      sessionId: "s-timeout-phase-debug",
+      updatedAt: 0,
+    };
+    runEmbeddedPiAgent.mockImplementationOnce(
+      async (params: { onMemoryOnlyTrace?: (trace: Record<string, unknown>) => void }) => {
+        params.onMemoryOnlyTrace?.({
+          phase: "prompt_submitted",
+          promptSubmittedMs: 2,
+          memoryToolCalls: 0,
+        });
+        await new Promise<never>(() => {});
+      },
+    );
+
+    const result = await hooks.before_prompt_build(
+      { prompt: "do you remember my flight preferences?", messages: [] },
+      { agentId: "main", trigger: "user", sessionKey, messageProvider: "webchat" },
+    );
+
+    expect(result).toBeUndefined();
+    const lines = getActiveMemoryLines(sessionKey).join("\n");
+    expect(lines).toContain("status=timeout");
+    expect(lines).toContain("phase=prompt_submitted");
+    expect(lines).toContain("promptMs=2");
   });
 
   it("returns partial transcript text when an aborted subagent rejects before the race timeout wins", async () => {

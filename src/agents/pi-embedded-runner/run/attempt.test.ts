@@ -9,6 +9,7 @@ import {
   buildAfterTurnRuntimeContext,
   buildAfterTurnRuntimeContextFromUsage,
   composeSystemPromptWithHookContext,
+  createMemoryOnlyEmbeddedTraceTracker,
   decodeHtmlEntitiesInObject,
   applyEmbeddedAttemptToolsAllow,
   isMemoryOnlyEmbeddedToolsAllow,
@@ -96,6 +97,71 @@ describe("isMemoryOnlyEmbeddedToolsAllow", () => {
     expect(isMemoryOnlyEmbeddedToolsAllow([])).toBe(false);
     expect(isMemoryOnlyEmbeddedToolsAllow(["memory_search", "message"])).toBe(false);
     expect(isMemoryOnlyEmbeddedToolsAllow(["read"])).toBe(false);
+  });
+});
+
+describe("createMemoryOnlyEmbeddedTraceTracker", () => {
+  it("records memory-only prompt, assistant, tool, and completion phases", () => {
+    let now = 100;
+    const updates: unknown[] = [];
+    const tracker = createMemoryOnlyEmbeddedTraceTracker({
+      now: () => now,
+      onTrace: (trace) => updates.push(trace),
+    });
+
+    now = 120;
+    tracker.mark("setup_complete");
+    now = 130;
+    tracker.mark("prompt_submitted");
+    now = 160;
+    tracker.mark("first_assistant_event");
+    now = 175;
+    tracker.markMemoryToolCall("memory_search");
+    now = 210;
+    tracker.markMemoryToolResult("memory_search");
+    now = 240;
+    const trace = tracker.mark("final_assistant_payload");
+
+    expect(trace).toEqual(
+      expect.objectContaining({
+        phase: "final_assistant_payload",
+        setupCompleteMs: 20,
+        promptSubmittedMs: 30,
+        firstAssistantEventMs: 60,
+        firstMemoryToolCallMs: 75,
+        firstMemoryToolResultMs: 110,
+        finalAssistantPayloadMs: 140,
+        memoryToolCalls: 1,
+        memoryToolResults: 1,
+      }),
+    );
+    expect(updates.length).toBeGreaterThan(0);
+  });
+
+  it("records timeout phase and memory tool errors", () => {
+    let now = 0;
+    const tracker = createMemoryOnlyEmbeddedTraceTracker({ now: () => now });
+
+    now = 10;
+    tracker.mark("prompt_submitted");
+    now = 50;
+    tracker.markMemoryToolCall("memory_get");
+    now = 80;
+    tracker.markMemoryToolResult("memory_get", true);
+    now = 100;
+    const trace = tracker.mark("timeout");
+
+    expect(trace).toEqual(
+      expect.objectContaining({
+        phase: "timeout",
+        timeoutPhase: "first_memory_tool_result",
+        firstMemoryToolCallMs: 50,
+        firstMemoryToolResultMs: 80,
+        memoryToolCalls: 1,
+        memoryToolResults: 1,
+        memoryToolErrors: 1,
+      }),
+    );
   });
 });
 

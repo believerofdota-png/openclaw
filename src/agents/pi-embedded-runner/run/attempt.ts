@@ -231,6 +231,7 @@ import {
   truncateOversizedToolResultsInSessionManager,
 } from "../tool-result-truncation.js";
 import { splitSdkTools } from "../tool-split.js";
+import type { MemoryOnlyEmbeddedTrace } from "../types.js";
 import { mapThinkingLevel } from "../utils.js";
 import { flushPendingToolResultsAfterIdle } from "../wait-for-idle-before-flush.js";
 import { createEmbeddedAgentSessionWithResourceLoader } from "./attempt-session.js";
@@ -523,6 +524,87 @@ const MEMORY_ONLY_EMBEDDED_SYSTEM_PROMPT =
   "You are a memory retrieval worker for another OpenClaw agent. " +
   "Use only the available memory tools. Return either NONE or concise memory context relevant to the final answer.";
 
+type MemoryOnlyEmbeddedTracePhase =
+  | "setup_complete"
+  | "prompt_submitted"
+  | "first_assistant_event"
+  | "first_memory_tool_call"
+  | "first_memory_tool_result"
+  | "final_assistant_payload"
+  | "timeout"
+  | "error";
+
+export function createMemoryOnlyEmbeddedTraceTracker(params?: {
+  onTrace?: (trace: MemoryOnlyEmbeddedTrace) => void;
+  now?: () => number;
+}): {
+  mark: (phase: MemoryOnlyEmbeddedTracePhase) => MemoryOnlyEmbeddedTrace;
+  markMemoryToolCall: (toolName: string) => MemoryOnlyEmbeddedTrace;
+  markMemoryToolResult: (toolName: string, isError?: boolean) => MemoryOnlyEmbeddedTrace;
+  snapshot: () => MemoryOnlyEmbeddedTrace;
+} {
+  const now = params?.now ?? Date.now;
+  const startedAt = now();
+  const trace: MemoryOnlyEmbeddedTrace = {};
+  const publish = () => {
+    const snapshot = { ...trace };
+    params?.onTrace?.(snapshot);
+    return snapshot;
+  };
+  const setPhase = (phase: MemoryOnlyEmbeddedTracePhase) => {
+    const previousPhase = trace.phase;
+    trace.phase = phase;
+    const elapsedMs = Math.max(0, now() - startedAt);
+    switch (phase) {
+      case "setup_complete":
+        trace.setupCompleteMs ??= elapsedMs;
+        break;
+      case "prompt_submitted":
+        trace.promptSubmittedMs ??= elapsedMs;
+        break;
+      case "first_assistant_event":
+        trace.firstAssistantEventMs ??= elapsedMs;
+        break;
+      case "first_memory_tool_call":
+        trace.firstMemoryToolCallMs ??= elapsedMs;
+        break;
+      case "first_memory_tool_result":
+        trace.firstMemoryToolResultMs ??= elapsedMs;
+        break;
+      case "final_assistant_payload":
+        trace.finalAssistantPayloadMs ??= elapsedMs;
+        break;
+      case "timeout":
+        trace.timeoutPhase = trace.timeoutPhase ?? previousPhase ?? "timeout";
+        break;
+      case "error":
+        break;
+    }
+    return publish();
+  };
+  return {
+    mark: setPhase,
+    markMemoryToolCall(toolName) {
+      if (MEMORY_ONLY_EMBEDDED_TOOL_SET.has(normalizeToolName(toolName))) {
+        trace.memoryToolCalls = (trace.memoryToolCalls ?? 0) + 1;
+        return setPhase("first_memory_tool_call");
+      }
+      return publish();
+    },
+    markMemoryToolResult(toolName, isError = false) {
+      if (MEMORY_ONLY_EMBEDDED_TOOL_SET.has(normalizeToolName(toolName))) {
+        trace.memoryToolResults = (trace.memoryToolResults ?? 0) + 1;
+        if (isError) {
+          trace.memoryToolErrors = (trace.memoryToolErrors ?? 0) + 1;
+        }
+        return setPhase("first_memory_tool_result");
+      }
+      return publish();
+    },
+    snapshot: publish,
+  };
+}
+
 function createMemoryOnlyEmbeddedResourceLoader(systemPrompt: string): ResourceLoader {
   return {
     getExtensions: () => ({ extensions: [], errors: [], runtime: createExtensionRuntime() }),
@@ -576,6 +658,9 @@ async function runMemoryOnlyEmbeddedAttempt(
   if (!isMemoryOnlyEmbeddedToolsAllow(params.toolsAllow)) {
     throw new Error("embeddedMode=memory-only requires toolsAllow to contain only memory tools");
   }
+  const memoryOnlyTrace = createMemoryOnlyEmbeddedTraceTracker({
+    onTrace: params.onMemoryOnlyTrace,
+  });
 
   const agentDir = params.agentDir ?? resolveOpenClawAgentDir();
   const resolvedTools = resolveOpenClawPluginToolsForOptions({
@@ -684,6 +769,7 @@ async function runMemoryOnlyEmbeddedAttempt(
   }
   params.prepStages.mark("memory-stream-setup");
   params.emitPrepStageSummary("memory-stream-ready");
+  memoryOnlyTrace.mark("setup_complete");
 
   let aborted = Boolean(params.abortSignal?.aborted);
   let externalAbort = false;
@@ -692,18 +778,27 @@ async function runMemoryOnlyEmbeddedAttempt(
   let promptErrorSource: EmbeddedRunAttemptResult["promptErrorSource"] = null;
   let assistantDeltaText = "";
   const unsubscribe = session.subscribe((event) => {
-    if (
-      event.type === "message_update" &&
-      event.assistantMessageEvent.type === "text_delta" &&
-      typeof event.assistantMessageEvent.delta === "string"
-    ) {
-      assistantDeltaText += event.assistantMessageEvent.delta;
+    if (event.type === "message_start" && event.message?.role === "assistant") {
+      memoryOnlyTrace.mark("first_assistant_event");
+    } else if (event.type === "message_update") {
+      memoryOnlyTrace.mark("first_assistant_event");
+      if (
+        event.assistantMessageEvent.type === "text_delta" &&
+        typeof event.assistantMessageEvent.delta === "string"
+      ) {
+        assistantDeltaText += event.assistantMessageEvent.delta;
+      }
+    } else if (event.type === "tool_execution_start") {
+      memoryOnlyTrace.markMemoryToolCall(event.toolName);
+    } else if (event.type === "tool_execution_end") {
+      memoryOnlyTrace.markMemoryToolResult(event.toolName, event.isError);
     }
   });
   const abortRun = (isTimeout = false, reason?: unknown) => {
     aborted = true;
     if (isTimeout) {
       timedOut = true;
+      memoryOnlyTrace.mark("timeout");
       const timeoutError = new Error("request timed out");
       timeoutError.name = "TimeoutError";
       params.runAbortController.abort(reason ?? timeoutError);
@@ -759,8 +854,9 @@ async function runMemoryOnlyEmbeddedAttempt(
   }
   const abortTimer = setTimeout(
     () => {
+      const trace = memoryOnlyTrace.mark("timeout");
       log.warn(
-        `embedded memory-only run timeout: runId=${params.runId} sessionId=${params.sessionId} timeoutMs=${params.timeoutMs}`,
+        `embedded memory-only run timeout: runId=${params.runId} sessionId=${params.sessionId} timeoutMs=${params.timeoutMs} phase=${trace.phase ?? "unknown"} timeoutPhase=${trace.timeoutPhase ?? "unknown"}`,
       );
       abortRun(true);
     },
@@ -768,10 +864,14 @@ async function runMemoryOnlyEmbeddedAttempt(
   );
 
   try {
+    memoryOnlyTrace.mark("prompt_submitted");
     await abortable(session.prompt(params.prompt));
   } catch (err) {
     promptError = err;
     promptErrorSource = "prompt";
+    if (!timedOut) {
+      memoryOnlyTrace.mark("error");
+    }
   } finally {
     clearTimeout(abortTimer);
     params.abortSignal?.removeEventListener("abort", onExternalAbort);
@@ -782,6 +882,9 @@ async function runMemoryOnlyEmbeddedAttempt(
   const messagesSnapshot = session.messages.slice();
   const lastAssistant = findLastAssistantMessage(messagesSnapshot);
   const assistantText = readAssistantMessageText(lastAssistant) || assistantDeltaText.trim();
+  if (assistantText) {
+    memoryOnlyTrace.mark("final_assistant_payload");
+  }
   const assistantTexts = assistantText ? [assistantText] : [];
   const lastAssistantUsage = normalizeUsage(
     (lastAssistant as { usage?: UsageLike } | undefined)?.usage,
@@ -808,6 +911,7 @@ async function runMemoryOnlyEmbeddedAttempt(
     successfulCronAdds: 0,
     cloudCodeAssistFormatError: false,
     attemptUsage: lastAssistantUsage,
+    memoryOnlyTrace: memoryOnlyTrace.snapshot(),
     replayMetadata: { hadPotentialSideEffects: false, replaySafe: true },
     itemLifecycle: { startedCount: 0, completedCount: 0, activeCount: 0 },
   };
