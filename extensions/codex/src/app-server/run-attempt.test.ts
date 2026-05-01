@@ -1960,6 +1960,7 @@ describe("runCodexAppServerAttempt", () => {
       approvalsReviewer: "guardian_subagent" as const,
       sandbox: "danger-full-access" as const,
       serviceTier: "flex" as const,
+      reasoningSummary: "concise" as const,
     };
 
     expect(buildThreadResumeParams(params, { threadId: "thread-1", appServer })).toEqual({
@@ -1983,6 +1984,7 @@ describe("runCodexAppServerAttempt", () => {
         approvalsReviewer: "guardian_subagent",
         sandboxPolicy: { type: "dangerFullAccess" },
         serviceTier: "flex",
+        summary: "concise",
       }),
     );
   });

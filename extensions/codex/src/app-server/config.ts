@@ -1,6 +1,6 @@
 import { createHmac, randomBytes } from "node:crypto";
 import { z } from "zod";
-import type { CodexSandboxPolicy, CodexServiceTier } from "./protocol.js";
+import type { CodexReasoningSummary, CodexSandboxPolicy, CodexServiceTier } from "./protocol.js";
 
 const START_OPTIONS_KEY_SECRET = randomBytes(32);
 
@@ -52,6 +52,7 @@ export type CodexAppServerRuntimeOptions = {
   sandbox: CodexAppServerSandboxMode;
   approvalsReviewer: CodexAppServerApprovalsReviewer;
   serviceTier?: CodexServiceTier;
+  reasoningSummary?: CodexReasoningSummary;
 };
 
 export type CodexPluginConfig = {
@@ -74,6 +75,7 @@ export type CodexPluginConfig = {
     sandbox?: CodexAppServerSandboxMode;
     approvalsReviewer?: CodexAppServerApprovalsReviewer;
     serviceTier?: CodexServiceTier | null;
+    reasoningSummary?: CodexReasoningSummary | null;
     defaultWorkspaceDir?: string;
   };
 };
@@ -92,6 +94,7 @@ export const CODEX_APP_SERVER_CONFIG_KEYS = [
   "sandbox",
   "approvalsReviewer",
   "serviceTier",
+  "reasoningSummary",
   "defaultWorkspaceDir",
 ] as const;
 
@@ -124,6 +127,12 @@ const codexAppServerServiceTierSchema = z
   .preprocess(
     (value) => (value === null ? null : resolveServiceTier(value)),
     z.enum(["fast", "flex"]).nullable().optional(),
+  )
+  .optional();
+const codexAppServerReasoningSummarySchema = z
+  .preprocess(
+    (value) => (value === null ? null : resolveReasoningSummary(value)),
+    z.enum(["auto", "concise", "detailed", "none"]).nullable().optional(),
   )
   .optional();
 
@@ -164,6 +173,7 @@ const codexPluginConfigSchema = z
         sandbox: codexAppServerSandboxSchema.optional(),
         approvalsReviewer: codexAppServerApprovalsReviewerSchema.optional(),
         serviceTier: codexAppServerServiceTierSchema,
+        reasoningSummary: codexAppServerReasoningSummarySchema,
         defaultWorkspaceDir: z.string().optional(),
       })
       .strict()
@@ -203,6 +213,7 @@ export function resolveCodexAppServerRuntimeOptions(
     resolvePolicyMode(env.OPENCLAW_CODEX_APP_SERVER_MODE) ??
     "yolo";
   const serviceTier = resolveServiceTier(config.serviceTier);
+  const reasoningSummary = resolveReasoningSummary(config.reasoningSummary);
   if (transport === "websocket" && !url) {
     throw new Error(
       "plugins.entries.codex.config.appServer.url is required when appServer.transport is websocket",
@@ -233,6 +244,7 @@ export function resolveCodexAppServerRuntimeOptions(
       resolveApprovalsReviewer(config.approvalsReviewer) ??
       (policyMode === "guardian" ? "auto_review" : "user"),
     ...(serviceTier ? { serviceTier } : {}),
+    ...(reasoningSummary ? { reasoningSummary } : {}),
   };
 }
 
@@ -368,6 +380,12 @@ function resolveApprovalsReviewer(value: unknown): CodexAppServerApprovalsReview
 
 function resolveServiceTier(value: unknown): CodexServiceTier | undefined {
   return value === "fast" || value === "flex" ? value : undefined;
+}
+
+function resolveReasoningSummary(value: unknown): CodexReasoningSummary | undefined {
+  return value === "auto" || value === "concise" || value === "detailed" || value === "none"
+    ? value
+    : undefined;
 }
 
 function normalizePositiveNumber(value: unknown, fallback: number): number {

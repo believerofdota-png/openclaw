@@ -2,6 +2,7 @@ import type {
   ClientRequest as GeneratedClientRequest,
   InitializeParams as GeneratedInitializeParams,
   InitializeResponse as GeneratedInitializeResponse,
+  ReasoningSummary as GeneratedReasoningSummary,
   ServerNotification as GeneratedServerNotification,
   ServerRequest as GeneratedServerRequest,
   ServiceTier as GeneratedServiceTier,
@@ -13,6 +14,7 @@ export type JsonPrimitive = null | boolean | number | string;
 export type JsonValue = GeneratedJsonValue;
 export type JsonObject = { [key: string]: JsonValue };
 export type CodexServiceTier = GeneratedServiceTier;
+export type CodexReasoningSummary = GeneratedReasoningSummary;
 
 export type CodexAppServerRequestMethod = GeneratedClientRequest["method"];
 export type CodexAppServerRequestParams<M extends CodexAppServerRequestMethod> =
