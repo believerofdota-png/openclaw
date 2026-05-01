@@ -89,7 +89,6 @@ describe("Parallels smoke model selection", () => {
     expect(providerAuth).toContain("OPENCLAW_PARALLELS_OPENAI_MODEL");
     expect(providerAuth).toContain("OPENCLAW_PARALLELS_WINDOWS_OPENAI_MODEL");
     expect(providerAuth).toContain("openai/gpt-5.5");
-    expect(providerAuth).toContain("openai/gpt-4.1-mini");
     expect(providerAuth).toContain('authChoice: "openai-api-key"');
     expect(providerAuth).toContain('authChoice: "apiKey"');
     expect(providerAuth).toContain('authChoice: "minimax-global-api"');
@@ -101,6 +100,19 @@ describe("Parallels smoke model selection", () => {
       expect(script, scriptPath).toContain("--model <provider/model>");
       expect(script, scriptPath).toContain("modelId");
     }
+  });
+
+  it("writes full model ids as config map keys in provider batches", () => {
+    const source = `
+import { modelProviderConfigBatchJson } from "./${TS_PATHS.common}";
+const result = modelProviderConfigBatchJson("openai/gpt-5.5", "windows");
+console.log(result);
+`;
+    const batch = JSON.parse(runTsEval(source, { OPENAI_API_KEY: "sk-openai" })) as Array<{
+      path: string;
+    }>;
+
+    expect(batch.map((entry) => entry.path)).toContain('agents.defaults.models["openai/gpt-5.5"]');
   });
 
   it("keeps snapshot, host, package, and quote helpers shared", () => {
@@ -245,7 +257,7 @@ console.log(resolveUbuntuVmName("Ubuntu missing"));
     });
   });
 
-  it("uses the faster OpenAI model for Windows smoke unless overridden", () => {
+  it("uses the shared GPT-5 OpenAI model for Windows smoke unless overridden", () => {
     const source = `
 import { resolveWindowsProviderAuth } from "./${TS_PATHS.common}";
 const result = resolveWindowsProviderAuth({
@@ -255,7 +267,7 @@ console.log(JSON.stringify(result));
 `;
     expect(JSON.parse(runTsEval(source, { OPENAI_API_KEY: "sk-openai" }))).toMatchObject({
       apiKeyEnv: "OPENAI_API_KEY",
-      modelId: "openai/gpt-4.1-mini",
+      modelId: "openai/gpt-5.5",
     });
 
     expect(
@@ -413,7 +425,7 @@ console.log(JSON.stringify(result));
     expect(macos).not.toContain("Authorization: Bot");
     expect(discord).toContain("Authorization: Bot");
     expect(discord).toContain('"--silent"');
-    expect(discord).toContain("plugins deps --repair");
+    expect(discord).toContain("doctor --fix --yes --non-interactive");
     expect(discord).toContain("channels status --probe --json");
     expect(discord).toContain("Stop ${this.input.vmName} after successful Discord smoke");
   });
@@ -488,7 +500,8 @@ console.log(JSON.stringify(result));
     expect(powershell).toContain("windowsOpenClawResolver");
     expect(powershell).toContain("providerTimeoutConfigJson");
     expect(powershell).toContain("models.providers.${providerId}");
-    expect(powershell).toContain("agents.defaults.models.${modelId}");
+    expect(powershell).toContain("agents.defaults.models${configPathMapKey(modelId)}");
+    expect(powershell).toContain("configPathMapKey");
     expect(powershell).toContain('transport: "sse"');
     expect(powershell).toContain("Resolve-OpenClawCommand");
     expect(powershell).toContain("npm\\node_modules\\openclaw\\openclaw.mjs");
