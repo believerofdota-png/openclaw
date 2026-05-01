@@ -18,6 +18,12 @@ const chromeMcpMock = vi.hoisted(() => ({
   })),
   closeChromeMcpTab: vi.fn(async () => {}),
   getChromeMcpPid: vi.fn(() => 4321),
+  probeChromeMcpHealth: vi.fn(
+    async (): Promise<{ attached: boolean; mcpPid: number | null }> => ({
+      attached: true,
+      mcpPid: 4321,
+    }),
+  ),
 }));
 
 vi.mock("./chrome-mcp.js", () => chromeMcpMock);
@@ -102,12 +108,15 @@ afterEach(() => {
 });
 
 describe("browser server-context existing-session profile", () => {
-  it("reports attach-only profiles as running when the MCP session is available but no page is selected", async () => {
+  it("reports attach-only profiles as running when the MCP cache is healthy but no page is selected", async () => {
     fs.mkdirSync("/tmp/brave-profile", { recursive: true });
     const state = makeState();
     const ctx = createBrowserRouteContext({ getState: () => state });
 
-    vi.mocked(chromeMcp.ensureChromeMcpAvailable).mockResolvedValueOnce();
+    vi.mocked(chromeMcp.probeChromeMcpHealth).mockResolvedValueOnce({
+      attached: true,
+      mcpPid: 4321,
+    });
     vi.mocked(chromeMcp.listChromeMcpTabs).mockRejectedValueOnce(new Error("No page selected"));
 
     const profiles = await ctx.listProfiles();
@@ -120,11 +129,11 @@ describe("browser server-context existing-session profile", () => {
       }),
     ]);
 
-    expect(chromeMcp.ensureChromeMcpAvailable).toHaveBeenCalledWith(
+    expect(chromeMcp.probeChromeMcpHealth).toHaveBeenCalledWith(
       "chrome-live",
       expectChromeLiveProfile(),
-      { ephemeral: true, timeoutMs: 300 },
     );
+    expect(chromeMcp.ensureChromeMcpAvailable).not.toHaveBeenCalled();
     expect(chromeMcp.listChromeMcpTabs).toHaveBeenCalledWith(
       "chrome-live",
       expectChromeLiveProfile(),
@@ -134,42 +143,90 @@ describe("browser server-context existing-session profile", () => {
     );
   });
 
-  it("keeps the next real attach on the normal sticky session path after an idle status probe", async () => {
+  it("reports chrome-mcp profiles as not-running when the session cache is empty without spawning", async () => {
+    fs.mkdirSync("/tmp/brave-profile", { recursive: true });
+    const state = makeState();
+    const ctx = createBrowserRouteContext({ getState: () => state });
+
+    vi.mocked(chromeMcp.probeChromeMcpHealth).mockResolvedValueOnce({
+      attached: false,
+      mcpPid: null,
+    });
+
+    const profiles = await ctx.listProfiles();
+    expect(profiles).toEqual([
+      expect.objectContaining({
+        name: "chrome-live",
+        transport: "chrome-mcp",
+        running: false,
+        tabCount: 0,
+      }),
+    ]);
+
+    expect(chromeMcp.probeChromeMcpHealth).toHaveBeenCalledTimes(1);
+    expect(chromeMcp.ensureChromeMcpAvailable).not.toHaveBeenCalled();
+    expect(chromeMcp.listChromeMcpTabs).not.toHaveBeenCalled();
+  });
+
+  it("short-circuits ensureBrowserAvailable when probeChromeMcpHealth reports attached", async () => {
     fs.mkdirSync("/tmp/brave-profile", { recursive: true });
     const state = makeState();
     const ctx = createBrowserRouteContext({ getState: () => state });
     const live = ctx.forProfile("chrome-live");
 
-    vi.mocked(chromeMcp.listChromeMcpTabs).mockRejectedValueOnce(new Error("No page selected"));
-
-    await expect(ctx.listProfiles()).resolves.toEqual([
-      expect.objectContaining({
-        name: "chrome-live",
-        running: true,
-        tabCount: 0,
-      }),
-    ]);
-
-    vi.mocked(chromeMcp.listChromeMcpTabs).mockClear();
+    vi.mocked(chromeMcp.probeChromeMcpHealth).mockResolvedValue({
+      attached: true,
+      mcpPid: 4321,
+    });
 
     await live.ensureBrowserAvailable();
-    const tabs = await live.listTabs();
 
-    expect(tabs.map((tab) => tab.targetId)).toEqual(["7"]);
-    expect(chromeMcp.ensureChromeMcpAvailable).toHaveBeenLastCalledWith(
+    expect(chromeMcp.probeChromeMcpHealth).toHaveBeenCalledWith(
       "chrome-live",
       expectChromeLiveProfile(),
     );
-    expect(chromeMcp.listChromeMcpTabs).toHaveBeenNthCalledWith(
-      1,
+    expect(chromeMcp.ensureChromeMcpAvailable).not.toHaveBeenCalled();
+    expect(chromeMcp.listChromeMcpTabs).not.toHaveBeenCalled();
+  });
+
+  it("attaches once and waits for ready when probeChromeMcpHealth reports unattached", async () => {
+    fs.mkdirSync("/tmp/brave-profile", { recursive: true });
+    const state = makeState();
+    const ctx = createBrowserRouteContext({ getState: () => state });
+    const live = ctx.forProfile("chrome-live");
+
+    vi.mocked(chromeMcp.probeChromeMcpHealth).mockResolvedValue({
+      attached: false,
+      mcpPid: null,
+    });
+
+    await live.ensureBrowserAvailable();
+
+    expect(chromeMcp.ensureChromeMcpAvailable).toHaveBeenCalledTimes(1);
+    expect(chromeMcp.ensureChromeMcpAvailable).toHaveBeenCalledWith(
       "chrome-live",
       expectChromeLiveProfile(),
     );
-    expect(chromeMcp.listChromeMcpTabs).toHaveBeenNthCalledWith(
-      2,
+    expect(chromeMcp.listChromeMcpTabs).toHaveBeenCalledWith(
       "chrome-live",
       expectChromeLiveProfile(),
     );
+  });
+
+  it("coalesces concurrent ensureBrowserAvailable calls into one attach", async () => {
+    fs.mkdirSync("/tmp/brave-profile", { recursive: true });
+    const state = makeState();
+    const ctx = createBrowserRouteContext({ getState: () => state });
+    const live = ctx.forProfile("chrome-live");
+
+    vi.mocked(chromeMcp.probeChromeMcpHealth).mockResolvedValue({
+      attached: false,
+      mcpPid: null,
+    });
+
+    await Promise.all([live.ensureBrowserAvailable(), live.ensureBrowserAvailable()]);
+
+    expect(chromeMcp.ensureChromeMcpAvailable).toHaveBeenCalledTimes(1);
   });
 
   it("routes tab operations through the Chrome MCP backend", async () => {
@@ -178,6 +235,10 @@ describe("browser server-context existing-session profile", () => {
     const ctx = createBrowserRouteContext({ getState: () => state });
     const live = ctx.forProfile("chrome-live");
 
+    vi.mocked(chromeMcp.probeChromeMcpHealth).mockResolvedValueOnce({
+      attached: false,
+      mcpPid: null,
+    });
     vi.mocked(chromeMcp.listChromeMcpTabs)
       .mockResolvedValueOnce([
         { targetId: "7", title: "", url: "https://example.com", type: "page" },
@@ -235,6 +296,10 @@ describe("browser server-context existing-session profile", () => {
   it("surfaces DevToolsActivePort attach failures instead of a generic tab timeout", async () => {
     vi.useFakeTimers();
     fs.mkdirSync("/tmp/brave-profile", { recursive: true });
+    vi.mocked(chromeMcp.probeChromeMcpHealth).mockResolvedValue({
+      attached: false,
+      mcpPid: null,
+    });
     vi.mocked(chromeMcp.listChromeMcpTabs).mockRejectedValue(
       new Error(
         "Could not connect to Chrome. Check if Chrome is running. Cause: Could not find DevToolsActivePort for chrome at /tmp/brave-profile/DevToolsActivePort",
