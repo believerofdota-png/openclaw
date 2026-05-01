@@ -196,6 +196,7 @@ export async function buildStatusText(params: BuildStatusTextParams): Promise<st
       return undefined;
     }
   })();
+  const preferredUsageProfileId = sessionEntry?.authProfileOverride?.trim() || undefined;
   let usageLine: string | null = null;
   if (
     currentUsageProvider &&
@@ -212,6 +213,9 @@ export async function buildStatusText(params: BuildStatusTextParams): Promise<st
           timeoutMs: usageSummaryTimeoutMs,
           providers: [currentUsageProvider],
           agentDir: statusAgentDir,
+          preferredProfileIds: preferredUsageProfileId
+            ? { [currentUsageProvider]: preferredUsageProfileId }
+            : undefined,
         }),
         new Promise<never>((_, reject) => {
           usageTimeout = setTimeout(
