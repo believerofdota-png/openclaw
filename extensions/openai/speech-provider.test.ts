@@ -15,11 +15,18 @@ vi.mock("openclaw/plugin-sdk/ssrf-runtime", () => ({
   ssrfPolicyFromHttpBaseUrlAllowedHostname: () => undefined,
 }));
 
-function isSpeechRequestBody(value: unknown): value is { response_format?: string } {
+type SpeechRequestBody = {
+  model?: string;
+  response_format?: string;
+  speed?: number;
+  voice?: string;
+};
+
+function isSpeechRequestBody(value: unknown): value is SpeechRequestBody {
   return Boolean(value) && typeof value === "object" && !Array.isArray(value);
 }
 
-function parseRequestBody(init: RequestInit | undefined): { response_format?: string } {
+function parseRequestBody(init: RequestInit | undefined): SpeechRequestBody {
   if (typeof init?.body !== "string") {
     throw new Error("expected string request body");
   }
@@ -345,5 +352,44 @@ describe("buildOpenAISpeechProvider", () => {
     expect(result.outputFormat).toBe("wav");
     expect(result.fileExtension).toBe(".wav");
     expect(result.voiceCompatible).toBe(false);
+  });
+
+  it("applies speech overrides to telephony synthesis requests", async () => {
+    const provider = buildOpenAISpeechProvider();
+    const fetchMock = vi.fn(async (_url: string, init?: RequestInit) => {
+      const body = parseRequestBody(init);
+      expect(body).toMatchObject({
+        model: "tts-1",
+        response_format: "pcm",
+        speed: 1.5,
+        voice: "alloy",
+      });
+      return new Response(new Uint8Array([1, 2, 3]), { status: 200 });
+    });
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    const result = await provider.synthesizeTelephony?.({
+      text: "hello",
+      cfg: {} as never,
+      providerConfig: {
+        apiKey: "sk-test",
+        baseUrl: "https://api.openai.com/v1",
+        model: "gpt-4o-mini-tts",
+        voice: "coral",
+        speed: 1,
+      },
+      providerOverrides: {
+        model: "tts-1",
+        voice: "alloy",
+        speed: 1.5,
+      },
+      timeoutMs: 1_000,
+    });
+
+    expect(result).toMatchObject({
+      outputFormat: "pcm",
+      sampleRate: 24_000,
+    });
+    expect(fetchMock).toHaveBeenCalledOnce();
   });
 });
