@@ -1,6 +1,7 @@
 import { Mock, vi } from "vitest";
 
 type SlackHandler = (args: unknown) => Promise<void>;
+type SlackMiddleware = (args: { next: () => Promise<void> } & Record<string, unknown>) => unknown;
 type SlackProviderMonitor = (params: {
   botToken: string;
   appToken: string;
@@ -100,7 +101,7 @@ function ensureSlackTestRuntime(): {
 
 export const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 
-export async function waitForSlackEvent(name: string) {
+async function waitForSlackEvent(name: string) {
   for (let i = 0; i < 10; i += 1) {
     if (getSlackHandlers()?.has(name)) {
       return;
@@ -141,7 +142,7 @@ export async function stopSlackMonitor(params: {
   await params.run;
 }
 
-export async function runSlackEventOnce(
+async function runSlackEventOnce(
   monitorSlackProvider: SlackProviderMonitor,
   name: string,
   args: unknown,
@@ -207,8 +208,10 @@ vi.mock("./monitor/reply.runtime.js", async () => {
   const actual = await vi.importActual<typeof import("./monitor/reply.runtime.js")>(
     "./monitor/reply.runtime.js",
   );
-  const replyResolver: typeof actual.getReplyFromConfig = (...args) =>
-    slackTestState.replyMock(...args) as ReturnType<typeof actual.getReplyFromConfig>;
+  type DispatchParams = Parameters<typeof actual.dispatchInboundMessage>[0];
+  type ReplyResolver = NonNullable<DispatchParams["replyResolver"]>;
+  const replyResolver: ReplyResolver = (...args) =>
+    slackTestState.replyMock(...args) as ReturnType<ReplyResolver>;
   return {
     ...actual,
     dispatchInboundMessage: (params: Parameters<typeof actual.dispatchInboundMessage>[0]) =>
@@ -216,7 +219,6 @@ vi.mock("./monitor/reply.runtime.js", async () => {
         ...params,
         replyResolver,
       }),
-    getReplyFromConfig: replyResolver,
   };
 });
 
@@ -254,8 +256,34 @@ vi.mock("@slack/bolt", () => {
   const { handlers, client: slackClient } = ensureSlackTestRuntime();
   class App {
     client = slackClient;
+    receiver: unknown;
+    middlewares: SlackMiddleware[] = [];
+
+    constructor(args?: { receiver?: unknown }) {
+      this.receiver = args?.receiver;
+    }
+    use(middleware: SlackMiddleware) {
+      this.middlewares.push(middleware);
+    }
     event(name: string, handler: SlackHandler) {
-      handlers.set(name, handler);
+      handlers.set(name, async (args: unknown) => {
+        const eventArgs =
+          args && typeof args === "object" && !Array.isArray(args)
+            ? (args as Record<string, unknown>)
+            : {};
+        const run = async (index: number): Promise<void> => {
+          const middleware = this.middlewares[index];
+          if (!middleware) {
+            await handler(args);
+            return;
+          }
+          await middleware({
+            ...eventArgs,
+            next: () => run(index + 1),
+          });
+        };
+        await run(0);
+      });
     }
     command() {
       /* no-op */
@@ -266,5 +294,17 @@ vi.mock("@slack/bolt", () => {
   class HTTPReceiver {
     requestListener = vi.fn();
   }
-  return { App, HTTPReceiver, default: { App, HTTPReceiver } };
+  class SocketModeReceiver {
+    client = {
+      ...slackClient,
+      on: vi.fn(),
+      off: vi.fn(),
+    };
+  }
+  return {
+    App,
+    HTTPReceiver,
+    SocketModeReceiver,
+    default: { App, HTTPReceiver, SocketModeReceiver },
+  };
 });
