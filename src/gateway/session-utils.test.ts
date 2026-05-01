@@ -1110,6 +1110,34 @@ describe("resolveSessionModelRef", () => {
 });
 
 describe("listSessionsFromStore selected model display", () => {
+  test("projects isolated heartbeat base session markers", () => {
+    const cfg = createModelDefaultsConfig({
+      primary: "anthropic/claude-haiku-4-5",
+    });
+
+    const result = listSessionsFromStore({
+      cfg,
+      storePath: "/tmp/sessions.json",
+      store: {
+        "agent:main:main:heartbeat": {
+          sessionId: "sess-heartbeat",
+          updatedAt: Date.now(),
+          heartbeatIsolatedBaseSessionKey: "agent:main:main",
+          modelProvider: "anthropic",
+          model: "claude-haiku-4-5",
+        } as SessionEntry,
+      },
+      opts: {},
+    });
+
+    expect(result.sessions).toEqual([
+      expect.objectContaining({
+        key: "agent:main:main:heartbeat",
+        heartbeatIsolatedBaseSessionKey: "agent:main:main",
+      }),
+    ]);
+  });
+
   test("shows the selected override model even when a fallback runtime model exists", () => {
     const cfg = createModelDefaultsConfig({
       primary: "anthropic/claude-opus-4-6",

@@ -371,6 +371,35 @@ export type ChatEventPayload = {
   errorMessage?: string;
 };
 
+type ChatSessionRow = {
+  key?: unknown;
+  heartbeatIsolatedBaseSessionKey?: unknown;
+};
+
+type ChatStateWithSessionRows = ChatState & {
+  sessionsResult?: { sessions?: unknown[] } | null;
+};
+
+function resolveActiveChatSessionKey(state: ChatState): string {
+  const sessions = (state as ChatStateWithSessionRows).sessionsResult;
+  const activeRow = sessions?.sessions?.find((row): row is ChatSessionRow =>
+    Boolean(row && typeof row === "object" && (row as ChatSessionRow).key === state.sessionKey),
+  );
+  const base =
+    typeof activeRow?.heartbeatIsolatedBaseSessionKey === "string"
+      ? activeRow.heartbeatIsolatedBaseSessionKey.trim()
+      : "";
+  return base && base !== state.sessionKey ? base : state.sessionKey;
+}
+
+function normalizeActiveChatSessionKey(state: ChatState): string {
+  const sessionKey = resolveActiveChatSessionKey(state);
+  if (sessionKey !== state.sessionKey) {
+    state.sessionKey = sessionKey;
+  }
+  return sessionKey;
+}
+
 function maybeResetToolStream(state: ChatState) {
   const toolHost = state as ChatState & Partial<Parameters<typeof resetToolStream>[0]>;
   if (
@@ -387,7 +416,7 @@ export async function loadChatHistory(state: ChatState) {
   if (!state.client || !state.connected) {
     return;
   }
-  const sessionKey = state.sessionKey;
+  const sessionKey = normalizeActiveChatSessionKey(state);
   const requestVersion = beginChatHistoryRequest(state);
   const startedAt = Date.now();
   const previousMessages = state.chatMessages;
@@ -486,8 +515,9 @@ async function requestChatSend(
   state: ChatState,
   params: { message: string; attachments?: ChatAttachment[]; runId: string },
 ) {
+  const sessionKey = normalizeActiveChatSessionKey(state);
   await state.client!.request("chat.send", {
-    sessionKey: state.sessionKey,
+    sessionKey,
     message: params.message,
     deliver: false,
     idempotencyKey: params.runId,
@@ -557,6 +587,7 @@ export async function sendChatMessage(
   if (!msg && !hasAttachments) {
     return null;
   }
+  normalizeActiveChatSessionKey(state);
   if (state.chatSending) {
     return state.chatRunId;
   }
@@ -697,12 +728,10 @@ export async function abortChatRun(state: ChatState): Promise<boolean> {
   if (!state.client || !state.connected) {
     return false;
   }
+  const sessionKey = normalizeActiveChatSessionKey(state);
   const runId = state.chatRunId;
   try {
-    await state.client.request(
-      "chat.abort",
-      runId ? { sessionKey: state.sessionKey, runId } : { sessionKey: state.sessionKey },
-    );
+    await state.client.request("chat.abort", runId ? { sessionKey, runId } : { sessionKey });
     return true;
   } catch (err) {
     state.lastError = formatConnectError(err);
@@ -714,7 +743,7 @@ export function handleChatEvent(state: ChatState, payload?: ChatEventPayload) {
   if (!payload) {
     return null;
   }
-  if (payload.sessionKey !== state.sessionKey) {
+  if (payload.sessionKey !== normalizeActiveChatSessionKey(state)) {
     return null;
   }
 

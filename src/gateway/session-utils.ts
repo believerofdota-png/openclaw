@@ -1515,6 +1515,7 @@ export function buildGatewaySessionRow(params: {
     origin,
     updatedAt,
     sessionId: entry?.sessionId,
+    heartbeatIsolatedBaseSessionKey: entry?.heartbeatIsolatedBaseSessionKey,
     systemSent: entry?.systemSent,
     abortedLastRun: entry?.abortedLastRun,
     thinkingLevel: entry?.thinkingLevel,

@@ -421,6 +421,7 @@ export type GatewaySessionRow = {
   space?: string;
   updatedAt: number | null;
   sessionId?: string;
+  heartbeatIsolatedBaseSessionKey?: string;
   systemSent?: boolean;
   abortedLastRun?: boolean;
   thinkingLevel?: string;

@@ -53,6 +53,22 @@ function labelsForSessionOptions(params: {
   sessions?: SessionRow[];
   agentsList?: AppViewState["agentsList"];
 }) {
+  return sessionOptionsFor(params).map((option) => option.label);
+}
+
+function keysForSessionOptions(params: {
+  sessionKey: string;
+  sessions?: SessionRow[];
+  agentsList?: AppViewState["agentsList"];
+}) {
+  return sessionOptionsFor(params).map((option) => option.key);
+}
+
+function sessionOptionsFor(params: {
+  sessionKey: string;
+  sessions?: SessionRow[];
+  agentsList?: AppViewState["agentsList"];
+}) {
   const groups = resolveSessionOptionGroups(
     {
       sessionsHideCron: true,
@@ -67,7 +83,7 @@ function labelsForSessionOptions(params: {
       sessions: params.sessions ?? [],
     },
   );
-  return groups.flatMap((group) => group.options.map((option) => option.label));
+  return groups.flatMap((group) => group.options);
 }
 
 function createSettings(): AppViewState["settings"] {
@@ -490,6 +506,21 @@ describe("resolveSessionOptionGroups", () => {
     expect(labels).toContain("Deep Chat (alpha) / main · named-main");
     expect(labels).toContain("Coding (beta) / main");
     expect(labels).not.toContain("main");
+  });
+
+  it("hides isolated heartbeat sessions and offers the base main session", () => {
+    const keys = keysForSessionOptions({
+      sessionKey: "agent:main:main:heartbeat",
+      sessions: [
+        row({
+          key: "agent:main:main:heartbeat",
+          heartbeatIsolatedBaseSessionKey: "agent:main:main",
+        }),
+      ],
+    });
+
+    expect(keys).toEqual(["agent:main:main"]);
+    expect(keys).not.toContain("agent:main:main:heartbeat");
   });
 });
 

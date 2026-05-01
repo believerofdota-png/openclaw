@@ -8,6 +8,7 @@ import {
   parseSessionKey,
   renderChatSessionSelect as renderChatSessionSelectBase,
   renderChatThinkingSelect,
+  resolveSelectableSessionKey,
   resolveSessionDisplayName,
   resolveSessionOptionGroups,
 } from "./chat/session-controls.ts";
@@ -23,7 +24,13 @@ import type { ThemeMode } from "./theme.ts";
 import type { SessionsListResult } from "./types.ts";
 import type { ChatQueueItem } from "./ui-types.ts";
 
-export { isCronSessionKey, parseSessionKey, resolveSessionDisplayName, resolveSessionOptionGroups };
+export {
+  isCronSessionKey,
+  parseSessionKey,
+  resolveSelectableSessionKey,
+  resolveSessionDisplayName,
+  resolveSessionOptionGroups,
+};
 
 type SessionDefaultsSnapshot = {
   mainSessionKey?: string;
@@ -386,7 +393,12 @@ export function renderChatControls(state: AppViewState) {
  * Hidden on desktop via CSS.
  */
 export function renderChatMobileToggle(state: AppViewState) {
-  const sessionGroups = resolveSessionOptionGroups(state, state.sessionKey, state.sessionsResult);
+  const selectableSessionKey = resolveSelectableSessionKey(state.sessionKey, state.sessionsResult);
+  const sessionGroups = resolveSessionOptionGroups(
+    state,
+    selectableSessionKey,
+    state.sessionsResult,
+  );
   const controlsDropdownId = "chat-mobile-controls-dropdown";
   const mobileControlsOpen = state.chatMobileControlsOpen;
   const disableThinkingToggle = state.onboarding;
@@ -474,7 +486,7 @@ export function renderChatMobileToggle(state: AppViewState) {
         <div class="chat-controls">
           <label class="field chat-controls__session">
             <select
-              .value=${state.sessionKey}
+              .value=${selectableSessionKey}
               @change=${(e: Event) => {
                 const next = (e.target as HTMLSelectElement).value;
                 switchChatSession(state, next);
@@ -488,7 +500,7 @@ export function renderChatMobileToggle(state: AppViewState) {
                         <option
                           value=${opt.key}
                           title=${opt.title}
-                          ?selected=${opt.key === state.sessionKey}
+                          ?selected=${opt.key === selectableSessionKey}
                         >
                           ${opt.label}
                         </option>
