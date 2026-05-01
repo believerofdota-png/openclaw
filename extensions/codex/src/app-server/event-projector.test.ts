@@ -529,7 +529,6 @@ describe("CodexAppServerEventProjector", () => {
 
     expect(onReasoningStream).toHaveBeenCalledWith({
       text: "Reasoning:\n_thinking_",
-      isReasoning: true,
     });
     expect(onReasoningEnd).toHaveBeenCalledTimes(1);
     expect(onAgentEvent).toHaveBeenCalledWith(
