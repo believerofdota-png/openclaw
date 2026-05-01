@@ -12,6 +12,7 @@ import type { TelegramRuntime } from "./runtime.types.js";
 
 const probeTelegram = vi.fn();
 const monitorTelegramProvider = vi.fn();
+const sendMessageTelegram = vi.fn();
 
 function installTelegramRuntime() {
   const runtime = createPluginRuntimeMock();
@@ -22,6 +23,7 @@ function installTelegramRuntime() {
       telegram: {
         probeTelegram: probeTelegram as TelegramProbeFn,
         monitorTelegramProvider: monitorTelegramProvider as TelegramMonitorFn,
+        sendMessageTelegram,
       },
     },
   } as unknown as TelegramRuntime);
@@ -70,6 +72,7 @@ afterEach(() => {
   clearTelegramRuntime();
   probeTelegram.mockReset();
   monitorTelegramProvider.mockReset();
+  sendMessageTelegram.mockReset();
 });
 
 describe("telegramPlugin gateway startup", () => {
@@ -114,5 +117,29 @@ describe("telegramPlugin gateway startup", () => {
         useWebhook: false,
       }),
     );
+  });
+});
+
+describe("telegramPlugin outbound attachments", () => {
+  it("preserves default markdown rendering unless a parse mode is explicit", async () => {
+    installTelegramRuntime();
+    sendMessageTelegram.mockResolvedValue({ messageId: "tg-1", chatId: "12345" });
+    const sendText = telegramPlugin.outbound?.sendText;
+    expect(sendText).toBeDefined();
+
+    await sendText!({
+      cfg: createTelegramConfig(),
+      to: "12345",
+      text: "hi **boss**",
+    });
+    expect(sendMessageTelegram.mock.calls[0]?.[2]).not.toHaveProperty("textMode");
+
+    await sendText!({
+      cfg: createTelegramConfig(),
+      to: "12345",
+      text: "<b>hi boss</b>",
+      formatting: { parseMode: "HTML" },
+    });
+    expect(sendMessageTelegram.mock.calls[1]?.[2]).toMatchObject({ textMode: "html" });
   });
 });
