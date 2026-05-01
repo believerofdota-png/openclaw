@@ -1,8 +1,13 @@
 import fs from "node:fs";
 import path from "node:path";
+import { bundledDistPluginFile } from "openclaw/plugin-sdk/test-fixtures";
 import { afterEach, describe, expect, it } from "vitest";
 import { stageBundledPluginRuntime } from "../../scripts/stage-bundled-plugin-runtime.mjs";
-import { bundledDistPluginFile } from "../../test/helpers/bundled-plugin-paths.js";
+import {
+  clearBundledRuntimeDependencyJitiAliases,
+  registerBundledRuntimeDependencyJitiAliases,
+} from "./bundled-runtime-deps-jiti-aliases.js";
+import type { PluginJitiLoaderCache } from "./jiti-loader-cache.js";
 import { loadPluginBoundaryModuleWithJiti } from "./runtime/runtime-plugin-boundary.js";
 import { cleanupTrackedTempDirs, makeTrackedTempDir } from "./test-helpers/fs-fixtures.js";
 
@@ -11,7 +16,7 @@ type LightModule = {
 };
 
 type HeavyModule = {
-  setActiveWebListener: (
+  registerControllerForTest: (
     accountId: string | null | undefined,
     listener: { sendMessage: () => Promise<{ messageId: string }> } | null,
   ) => void;
@@ -48,23 +53,35 @@ function createBundledWhatsAppRuntimeFixture() {
     [bundledDistPluginFile("whatsapp", "light-runtime-api.js")]:
       'export { getActiveWebListener } from "../../active-listener.js";\n',
     [bundledDistPluginFile("whatsapp", "runtime-api.js")]:
-      'export { getActiveWebListener, setActiveWebListener } from "../../active-listener.js";\n',
-    "dist/active-listener.js": [
-      'const key = Symbol.for("openclaw.whatsapp.activeListenerState");',
+      'export { registerControllerForTest } from "../../connection-controller-registry.js";\n',
+    "dist/connection-controller-registry.js": [
+      'const key = Symbol.for("openclaw.whatsapp.connectionControllerRegistry");',
       "const g = globalThis;",
       "if (!g[key]) {",
-      "  g[key] = { listeners: new Map(), current: null };",
+      "  g[key] = { controllers: new Map() };",
       "}",
       "const state = g[key];",
-      "export function setActiveWebListener(accountIdOrListener, maybeListener) {",
-      '  const accountId = typeof accountIdOrListener === "string" ? accountIdOrListener : "default";',
-      '  const listener = typeof accountIdOrListener === "string" ? (maybeListener ?? null) : (accountIdOrListener ?? null);',
-      "  if (!listener) state.listeners.delete(accountId);",
-      "  else state.listeners.set(accountId, listener);",
-      '  if (accountId === "default") state.current = listener;',
+      "export function getRegisteredWhatsAppConnectionController(accountId) {",
+      "  return state.controllers.get(accountId) ?? null;",
       "}",
+      "export function registerControllerForTest(accountId, listener) {",
+      '  const id = accountId ?? "default";',
+      "  if (!listener) {",
+      "    state.controllers.delete(id);",
+      "    return;",
+      "  }",
+      "  state.controllers.set(id, {",
+      "    getActiveListener() {",
+      "      return listener;",
+      "    },",
+      "  });",
+      "}",
+      "",
+    ].join("\n"),
+    "dist/active-listener.js": [
+      'import { getRegisteredWhatsAppConnectionController } from "./connection-controller-registry.js";',
       "export function getActiveWebListener(accountId) {",
-      '  return state.listeners.get(accountId ?? "default") ?? null;',
+      '  return getRegisteredWhatsAppConnectionController(accountId ?? "default")?.getActiveListener() ?? null;',
       "}",
       "",
     ].join("\n"),
@@ -77,7 +94,7 @@ function createBundledWhatsAppRuntimeFixture() {
 }
 
 function loadWhatsAppBoundaryModules(runtimePluginDir: string) {
-  const loaders = new Map<boolean, ReturnType<typeof import("jiti").createJiti>>();
+  const loaders: PluginJitiLoaderCache = new Map();
   return {
     light: loadPluginBoundaryModuleWithJiti<LightModule>(
       path.join(runtimePluginDir, "light-runtime-api.js"),
@@ -100,17 +117,91 @@ function expectSharedWhatsAppListenerState(runtimePluginDir: string, accountId: 
   const { light, heavy } = loadWhatsAppBoundaryModules(runtimePluginDir);
   const listener = createListener();
 
-  heavy.setActiveWebListener(accountId, listener);
+  heavy.registerControllerForTest(accountId, listener);
   expect(light.getActiveWebListener(accountId)).toBe(listener);
-  heavy.setActiveWebListener(accountId, null);
+  heavy.registerControllerForTest(accountId, null);
 }
 
 afterEach(() => {
+  clearBundledRuntimeDependencyJitiAliases();
   cleanupTrackedTempDirs(tempDirs);
 });
 
 describe("runtime plugin boundary whatsapp seam", () => {
   it("shares listener state between staged light and heavy runtime modules", () => {
     expectSharedWhatsAppListenerState(createBundledWhatsAppRuntimeFixture(), "work");
+  });
+
+  it("resolves staged root runtime dependency aliases while loading boundary modules", () => {
+    const packageRoot = makeTrackedTempDir("openclaw-runtime-boundary-alias", tempDirs);
+    const stageRoot = makeTrackedTempDir("openclaw-runtime-boundary-deps", tempDirs);
+    writeRuntimeFixtureText(
+      packageRoot,
+      "package.json",
+      JSON.stringify(
+        {
+          name: "openclaw",
+          type: "module",
+          bin: {
+            openclaw: "openclaw.mjs",
+          },
+          exports: {
+            "./plugin-sdk": {
+              default: "./dist/plugin-sdk/index.js",
+            },
+          },
+        },
+        null,
+        2,
+      ),
+    );
+    writeRuntimeFixtureText(packageRoot, "openclaw.mjs", "export {};\n");
+    writeRuntimeFixtureText(
+      packageRoot,
+      bundledDistPluginFile("acpx", "runtime-api.js"),
+      'export { marker } from "../../root-runtime-chunk.js";\n',
+    );
+    writeRuntimeFixtureText(
+      packageRoot,
+      "dist/root-runtime-chunk.js",
+      'import { marker as depMarker } from "package-only-runtime-dep";\nexport const marker = depMarker;\n',
+    );
+    stageBundledPluginRuntime({ repoRoot: packageRoot });
+
+    writeRuntimeFixtureText(
+      stageRoot,
+      "package.json",
+      JSON.stringify({
+        dependencies: {
+          "package-only-runtime-dep": "1.0.0",
+        },
+      }),
+    );
+    writeRuntimeFixtureText(
+      stageRoot,
+      "node_modules/package-only-runtime-dep/package.json",
+      JSON.stringify({
+        name: "package-only-runtime-dep",
+        version: "1.0.0",
+        exports: {
+          ".": "./index.js",
+        },
+        type: "module",
+      }),
+    );
+    writeRuntimeFixtureText(
+      stageRoot,
+      "node_modules/package-only-runtime-dep/index.js",
+      'export const marker = "staged-runtime-dep";\n',
+    );
+    registerBundledRuntimeDependencyJitiAliases(stageRoot);
+
+    const loaders: PluginJitiLoaderCache = new Map();
+    const loaded = loadPluginBoundaryModuleWithJiti<{ marker: string }>(
+      path.join(packageRoot, "dist-runtime", "extensions", "acpx", "runtime-api.js"),
+      loaders,
+    );
+
+    expect(loaded.marker).toBe("staged-runtime-dep");
   });
 });

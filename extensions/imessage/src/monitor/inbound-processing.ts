@@ -8,14 +8,14 @@ import {
   resolveEnvelopeFormatOptions,
   resolveInboundMentionDecision,
 } from "openclaw/plugin-sdk/channel-inbound";
-import { hasControlCommand } from "openclaw/plugin-sdk/command-auth";
-import { resolveDualTextControlCommandGate } from "openclaw/plugin-sdk/command-auth";
-import type { OpenClawConfig } from "openclaw/plugin-sdk/config-runtime";
 import {
-  resolveChannelContextVisibilityMode,
   resolveChannelGroupPolicy,
   resolveChannelGroupRequireMention,
-} from "openclaw/plugin-sdk/config-runtime";
+} from "openclaw/plugin-sdk/channel-policy";
+import { hasControlCommand } from "openclaw/plugin-sdk/command-auth";
+import { resolveDualTextControlCommandGate } from "openclaw/plugin-sdk/command-auth";
+import type { OpenClawConfig } from "openclaw/plugin-sdk/config-types";
+import { resolveChannelContextVisibilityMode } from "openclaw/plugin-sdk/context-visibility-runtime";
 import {
   buildPendingHistoryContextFromMap,
   recordPendingHistoryEntryIfEnabled,
@@ -111,7 +111,7 @@ function hasIMessageEchoMatch(params: {
   );
 }
 
-export type IMessageInboundDispatchDecision = {
+type IMessageInboundDispatchDecision = {
   kind: "dispatch";
   isGroup: boolean;
   chatId?: number;
@@ -132,7 +132,7 @@ export type IMessageInboundDispatchDecision = {
   effectiveGroupAllowFrom: string[];
 };
 
-export type IMessageInboundDecision =
+type IMessageInboundDecision =
   | { kind: "drop"; reason: string }
   | { kind: "pairing"; senderId: string }
   | IMessageInboundDispatchDecision;
@@ -207,30 +207,32 @@ export function resolveIMessageInboundDecision(params: {
   const chatIdentifierNormalized = normalizeIMessageHandle(chatIdentifier ?? "") || undefined;
   const destinationCallerIdNormalized =
     normalizeIMessageHandle(destinationCallerId ?? "") || undefined;
+  // Require an explicit destination handle that matches the sender. When
+  // destination_caller_id is missing, sender === chat_identifier is ambiguous:
+  // it is true for some DM SQLite rows as well as true self-chat (#63980).
   const matchesSelfChatDestination =
-    destinationCallerIdNormalized == null || destinationCallerIdNormalized === senderNormalized;
+    destinationCallerIdNormalized != null && destinationCallerIdNormalized === senderNormalized;
   const isSelfChat =
     !isGroup &&
     chatIdentifierNormalized != null &&
     senderNormalized === chatIdentifierNormalized &&
     matchesSelfChatDestination;
-  // Track whether we already processed the is_from_me=true self-chat path.
-  // When true, the selfChatCache.has() check below must be skipped — we just
-  // called remember() and would immediately match our own entry.
+  const isAmbiguousSelfThread =
+    !isGroup &&
+    chatIdentifierNormalized != null &&
+    senderNormalized === chatIdentifierNormalized &&
+    destinationCallerIdNormalized == null;
   let skipSelfChatHasCheck = false;
   const inboundMessageIds = resolveInboundEchoMessageIds(params.message);
   const inboundMessageId = inboundMessageIds[0];
   const hasInboundGuid = Boolean(normalizeReplyField(params.message.guid));
 
   if (params.message.is_from_me) {
-    // Always cache in selfChatCache so the upcoming is_from_me=false reflection
-    // (which arrives 2-3s later) is correctly identified and dropped.
-    params.selfChatCache?.remember(selfChatLookup);
-
+    if (isAmbiguousSelfThread) {
+      params.selfChatCache?.remember(selfChatLookup);
+    }
     if (isSelfChat) {
-      // In self-chat, is_from_me=true could be a real user message OR an agent
-      // reply echo. Use the echo cache with skipIdShortCircuit=true to check
-      // whether this text matches a recently-sent agent reply.
+      params.selfChatCache?.remember(selfChatLookup);
       const echoScope = buildIMessageEchoScope({
         accountId: params.accountId,
         isGroup,
@@ -250,14 +252,8 @@ export function resolveIMessageInboundDecision(params: {
       ) {
         return { kind: "drop", reason: "agent echo in self-chat" };
       }
-      // Echo cache missed → this is a real user message in self-chat. Process it.
-      // Skip the selfChatCache.has() check below — we just remember()d ourselves
-      // and would immediately match our own entry.
       skipSelfChatHasCheck = true;
-      // Fall through to rest of decision logic (access control, etc.)
     } else {
-      // Normal DM or group: is_from_me=true means this is an outbound message
-      // notification that we sent. Drop it.
       return { kind: "drop", reason: "from me" };
     }
   }
@@ -657,7 +653,7 @@ export function buildIMessageInboundContext(params: {
   return { ctxPayload, fromLabel, chatTarget, imessageTo, inboundHistory };
 }
 
-export function buildIMessageEchoScope(params: {
+function buildIMessageEchoScope(params: {
   accountId: string;
   isGroup: boolean;
   chatId?: number;

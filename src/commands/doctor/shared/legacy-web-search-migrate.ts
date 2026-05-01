@@ -1,9 +1,8 @@
-import type { OpenClawConfig } from "../../../config/config.js";
 import { mergeMissing } from "../../../config/legacy.shared.js";
 import {
-  loadPluginManifestRegistry,
+  loadPluginManifestRegistryForPluginRegistry,
   resolveManifestContractOwnerPluginId,
-} from "../../../plugins/manifest-registry.js";
+} from "../../../plugins/plugin-registry.js";
 import {
   cloneRecord,
   ensureRecord,
@@ -17,13 +16,21 @@ const MODERN_SCOPED_WEB_SEARCH_KEYS = new Set(["openaiCodex"]);
 // Tavily only ever used the plugin-owned config path, so there is no legacy
 // `tools.web.search.tavily.*` shape to migrate.
 const NON_MIGRATED_LEGACY_WEB_SEARCH_PROVIDER_IDS = new Set(["tavily"]);
-const LEGACY_WEB_SEARCH_PROVIDER_IDS = loadPluginManifestRegistry({ cache: true })
-  .plugins.filter((plugin) => plugin.origin === "bundled")
-  .flatMap((plugin) => plugin.contracts?.webSearchProviders ?? [])
-  .filter((providerId) => !NON_MIGRATED_LEGACY_WEB_SEARCH_PROVIDER_IDS.has(providerId))
-  .toSorted((left, right) => left.localeCompare(right));
-const LEGACY_WEB_SEARCH_PROVIDER_ID_SET = new Set(LEGACY_WEB_SEARCH_PROVIDER_IDS);
 const LEGACY_GLOBAL_WEB_SEARCH_PROVIDER_ID = "brave";
+
+function getLegacyWebSearchProviderIds(): string[] {
+  return loadPluginManifestRegistryForPluginRegistry({
+    includeDisabled: true,
+  })
+    .plugins.filter((plugin) => plugin.origin === "bundled")
+    .flatMap((plugin) => plugin.contracts?.webSearchProviders ?? [])
+    .filter((providerId) => !NON_MIGRATED_LEGACY_WEB_SEARCH_PROVIDER_IDS.has(providerId))
+    .toSorted((left, right) => left.localeCompare(right));
+}
+
+function getLegacyWebSearchProviderIdSet(): Set<string> {
+  return new Set(getLegacyWebSearchProviderIds());
+}
 
 function resolveLegacySearchConfig(raw: unknown): JsonRecord | undefined {
   if (!isRecord(raw)) {
@@ -47,7 +54,7 @@ function hasMappedLegacyWebSearchConfig(raw: unknown): boolean {
   if (hasOwnKey(search, "apiKey")) {
     return true;
   }
-  return LEGACY_WEB_SEARCH_PROVIDER_IDS.some((providerId) => isRecord(search[providerId]));
+  return getLegacyWebSearchProviderIds().some((providerId) => isRecord(search[providerId]));
 }
 
 function resolveLegacyGlobalWebSearchMigration(search: JsonRecord): {
@@ -136,7 +143,7 @@ export function listLegacyWebSearchConfigPaths(raw: unknown): string[] {
   if ("apiKey" in search) {
     paths.push("tools.web.search.apiKey");
   }
-  for (const providerId of LEGACY_WEB_SEARCH_PROVIDER_IDS) {
+  for (const providerId of getLegacyWebSearchProviderIds()) {
     const scoped = search[providerId];
     if (isRecord(scoped)) {
       for (const key of Object.keys(scoped)) {
@@ -145,19 +152,6 @@ export function listLegacyWebSearchConfigPaths(raw: unknown): string[] {
     }
   }
   return paths;
-}
-
-export function normalizeLegacyWebSearchConfig<T>(raw: T): T {
-  if (!isRecord(raw)) {
-    return raw;
-  }
-
-  const search = resolveLegacySearchConfig(raw);
-  if (!search) {
-    return raw;
-  }
-
-  return normalizeLegacyWebSearchConfigRecord(raw).config;
 }
 
 export function migrateLegacyWebSearchConfig<T>(raw: T): { config: T; changes: string[] } {
@@ -192,7 +186,7 @@ function normalizeLegacyWebSearchConfigRecord<T extends JsonRecord>(
     if (key === "apiKey") {
       continue;
     }
-    if (LEGACY_WEB_SEARCH_PROVIDER_ID_SET.has(key) && isRecord(value)) {
+    if (getLegacyWebSearchProviderIdSet().has(key) && isRecord(value)) {
       continue;
     }
     if (MODERN_SCOPED_WEB_SEARCH_KEYS.has(key) || !isRecord(value)) {
@@ -213,7 +207,7 @@ function normalizeLegacyWebSearchConfigRecord<T extends JsonRecord>(
     });
   }
 
-  for (const providerId of LEGACY_WEB_SEARCH_PROVIDER_IDS) {
+  for (const providerId of getLegacyWebSearchProviderIds()) {
     if (providerId === LEGACY_GLOBAL_WEB_SEARCH_PROVIDER_ID) {
       continue;
     }
@@ -240,16 +234,4 @@ function normalizeLegacyWebSearchConfigRecord<T extends JsonRecord>(
   }
 
   return { config: nextRoot, changes };
-}
-
-export function resolvePluginWebSearchConfig(
-  config: OpenClawConfig | undefined,
-  pluginId: string,
-): Record<string, unknown> | undefined {
-  const pluginConfig = config?.plugins?.entries?.[pluginId]?.config;
-  if (!isRecord(pluginConfig)) {
-    return undefined;
-  }
-  const webSearch = pluginConfig.webSearch;
-  return isRecord(webSearch) ? webSearch : undefined;
 }
