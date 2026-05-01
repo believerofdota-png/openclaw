@@ -25,12 +25,36 @@ async function loadDiscordChannelActionsRuntime() {
   return await discordChannelActionsRuntimePromise;
 }
 
+/**
+ * Discovery is a best-effort capability summary used during embedded prompt
+ * prep, before the active gateway runtime snapshot has resolved channel
+ * credentials. When `channels.discord.token` is configured as a non-env
+ * SecretRef, calling the resolver from raw config throws
+ * `channels.discord.token: unresolved SecretRef ...` and crashes the entire
+ * embedded reply run before model output (#75433). Treat any
+ * unresolved-SecretRef failure as "no usable Discord accounts for discovery"
+ * and return null — the runtime path that actually sends messages still uses
+ * the resolved snapshot and will surface real auth failures there.
+ */
+function isUnresolvedSecretRefError(err: unknown): boolean {
+  return err instanceof Error && /unresolved SecretRef/i.test(err.message);
+}
+
 function resolveDiscordActionDiscovery(cfg: Parameters<typeof listEnabledDiscordAccounts>[0]) {
-  const accounts = listTokenSourcedAccounts(listEnabledDiscordAccounts(cfg));
-  if (accounts.length === 0) {
+  let accounts: ReturnType<typeof listEnabledDiscordAccounts>;
+  try {
+    accounts = listEnabledDiscordAccounts(cfg);
+  } catch (err) {
+    if (isUnresolvedSecretRefError(err)) {
+      return null;
+    }
+    throw err;
+  }
+  const tokenSourced = listTokenSourcedAccounts(accounts);
+  if (tokenSourced.length === 0) {
     return null;
   }
-  const unionGate = createUnionActionGate(accounts, (account) =>
+  const unionGate = createUnionActionGate(tokenSourced, (account) =>
     createDiscordActionGate({
       cfg,
       accountId: account.accountId,
@@ -49,7 +73,15 @@ function resolveScopedDiscordActionDiscovery(params: {
   if (!params.accountId) {
     return resolveDiscordActionDiscovery(params.cfg);
   }
-  const account = resolveDiscordAccount({ cfg: params.cfg, accountId: params.accountId });
+  let account: ReturnType<typeof resolveDiscordAccount>;
+  try {
+    account = resolveDiscordAccount({ cfg: params.cfg, accountId: params.accountId });
+  } catch (err) {
+    if (isUnresolvedSecretRefError(err)) {
+      return null;
+    }
+    throw err;
+  }
   if (!account.enabled || !account.token.trim()) {
     return null;
   }
