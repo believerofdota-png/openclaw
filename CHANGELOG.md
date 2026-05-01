@@ -6,6 +6,8 @@ Docs: https://docs.openclaw.ai
 
 ### Changes
 
+- Plugin SDK/gateway: expose the session-run cancel runtime subpath and keep the gateway cancel requester wired only for full gateway startup paths, so minimal test gateways avoid inheriting live abort state. (#68624)
+
 ### Fixes
 
 - Agents/channels: route cross-agent subagent spawns through the target agent's bound channel account while preserving peer and workspace/role-scoped bindings, so child sessions no longer inherit the caller's account in shared rooms, workspaces, or multi-account setups. (#67508) Thanks @lukeboyett and @gumadeiras.
