@@ -17,6 +17,7 @@ import {
   replaceDirAtomically,
   writeJsonAtomically,
 } from "./bundled-runtime-deps-stage-state.mjs";
+import { buildRuntimeDepsStamp } from "./bundled-runtime-deps-stamp.mjs";
 
 function copyMaterializedDependencyTree(params) {
   const { activeRoots, allowedRealRoots, sourcePath, targetPath } = params;
@@ -117,7 +118,6 @@ export function resolveInstalledWorkspacePluginRoot(repoRoot, pluginId) {
 export function stageInstalledRootRuntimeDeps(params) {
   const {
     directDependencyPackageRoot = null,
-    cheapFingerprint,
     fingerprint,
     packageJson,
     pluginDir,
@@ -159,11 +159,10 @@ export function stageInstalledRootRuntimeDeps(params) {
     removeLegacyBundledRuntimeDepsSymlink(nodeModulesDir, repoRoot);
     assertPathIsNotSymlink(nodeModulesDir, "remove runtime deps");
     removePathIfExists(nodeModulesDir);
-    writeJsonAtomically(stampPath, {
-      cheapFingerprint,
-      fingerprint,
-      generatedAt: new Date().toISOString(),
-    });
+    writeJsonAtomically(
+      stampPath,
+      buildRuntimeDepsStamp({ fingerprint, nodeModulesDir, stagedNodeModules: false }),
+    );
     return true;
   }
   const allowedRealRoots = rootsToCopy.map((record) => record.realRoot);
@@ -200,11 +199,10 @@ export function stageInstalledRootRuntimeDeps(params) {
 
     removeLegacyBundledRuntimeDepsSymlink(nodeModulesDir, repoRoot);
     replaceDirAtomically(nodeModulesDir, stagedNodeModulesDir);
-    writeJsonAtomically(stampPath, {
-      cheapFingerprint,
-      fingerprint,
-      generatedAt: new Date().toISOString(),
-    });
+    writeJsonAtomically(
+      stampPath,
+      buildRuntimeDepsStamp({ fingerprint, nodeModulesDir, stagedNodeModules: true }),
+    );
     return true;
   } finally {
     removeOwnedTempPathBestEffort(path.dirname(stagedNodeModulesDir));
