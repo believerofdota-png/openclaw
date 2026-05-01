@@ -8,6 +8,8 @@ import {
   buildContextEnginePromptCacheInfo,
   buildAfterTurnRuntimeContext,
   buildAfterTurnRuntimeContextFromUsage,
+  buildMemoryOnlyRequiredToolPrompt,
+  buildMemoryOnlyZeroToolRetryPrompt,
   composeSystemPromptWithHookContext,
   createMemoryOnlyEmbeddedTraceTracker,
   decodeHtmlEntitiesInObject,
@@ -22,7 +24,9 @@ import {
   resolveEmbeddedAgentBaseStreamFn,
   resolveAttemptFsWorkspaceOnly,
   resolveEmbeddedAgentStreamFn,
+  resolveMemoryOnlyRequiredFirstToolName,
   resolveUnknownToolGuardThreshold,
+  shouldRetryMemoryOnlyZeroToolResult,
   shouldCreateBundleMcpRuntimeForAttempt,
   resolvePromptBuildHookResult,
   resolvePromptModeForSession,
@@ -138,6 +142,20 @@ describe("createMemoryOnlyEmbeddedTraceTracker", () => {
     expect(updates.length).toBeGreaterThan(0);
   });
 
+  it("records zero-tool retry telemetry", () => {
+    const tracker = createMemoryOnlyEmbeddedTraceTracker();
+
+    tracker.markZeroToolRetry();
+    const trace = tracker.markNoMemoryToolCall();
+
+    expect(trace).toEqual(
+      expect.objectContaining({
+        zeroToolRetryCount: 1,
+        warning: "no_memory_tool_call",
+      }),
+    );
+  });
+
   it("records timeout phase and memory tool errors", () => {
     let now = 0;
     const tracker = createMemoryOnlyEmbeddedTraceTracker({ now: () => now });
@@ -162,6 +180,77 @@ describe("createMemoryOnlyEmbeddedTraceTracker", () => {
         memoryToolErrors: 1,
       }),
     );
+  });
+});
+
+describe("memory-only required first tool", () => {
+  it("accepts memory_recall when it is in the memory-only allowlist", () => {
+    expect(
+      resolveMemoryOnlyRequiredFirstToolName({
+        embeddedMode: "memory-only",
+        toolsAllow: ["memory_recall", "memory_search", "memory_get"],
+        requiredFirstToolName: "memory_recall",
+      }),
+    ).toBe("memory_recall");
+  });
+
+  it("rejects non-memory or unavailable required tools", () => {
+    expect(() =>
+      resolveMemoryOnlyRequiredFirstToolName({
+        embeddedMode: "memory-only",
+        toolsAllow: ["memory_search", "memory_get"],
+        requiredFirstToolName: "memory_recall",
+      }),
+    ).toThrow("must be included in toolsAllow");
+    expect(() =>
+      resolveMemoryOnlyRequiredFirstToolName({
+        embeddedMode: "memory-only",
+        toolsAllow: ["memory_recall", "memory_search", "memory_get"],
+        requiredFirstToolName: "message",
+      }),
+    ).toThrow("must be memory_recall");
+  });
+
+  it("builds first-pass and zero-tool retry prompts", () => {
+    expect(
+      buildMemoryOnlyRequiredToolPrompt({
+        prompt: "Original task",
+        requiredFirstToolName: "memory_recall",
+      }),
+    ).toContain("call memory_recall exactly once");
+    expect(
+      buildMemoryOnlyZeroToolRetryPrompt({
+        prompt: "Original task",
+        requiredFirstToolName: "memory_recall",
+      }),
+    ).toContain("You returned without searching memory. Call memory_recall now");
+  });
+
+  it("retries exactly the first zero-tool final response", () => {
+    expect(
+      shouldRetryMemoryOnlyZeroToolResult({
+        requiredFirstToolName: "memory_recall",
+        assistantText: "NONE",
+        memoryToolCalls: 0,
+        zeroToolRetryCount: 0,
+      }),
+    ).toBe(true);
+    expect(
+      shouldRetryMemoryOnlyZeroToolResult({
+        requiredFirstToolName: "memory_recall",
+        assistantText: "NONE",
+        memoryToolCalls: 0,
+        zeroToolRetryCount: 1,
+      }),
+    ).toBe(false);
+    expect(
+      shouldRetryMemoryOnlyZeroToolResult({
+        requiredFirstToolName: "memory_recall",
+        assistantText: "NONE",
+        memoryToolCalls: 1,
+        zeroToolRetryCount: 0,
+      }),
+    ).toBe(false);
   });
 });
 

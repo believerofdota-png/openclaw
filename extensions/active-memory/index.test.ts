@@ -1040,6 +1040,8 @@ describe("active-memory plugin", () => {
     );
     expect(runParams?.toolsAllow).toEqual(["memory_recall", "memory_search", "memory_get"]);
     expect(runParams?.embeddedMode).toBe("memory-only");
+    expect(runParams?.requiredFirstToolName).toBe("memory_recall");
+    expect(runParams?.prompt).toContain("You must call memory_recall once before returning NONE.");
     expect(runParams?.prompt).toContain(
       "When searching for preference or habit recall, use a permissive recall limit or memory_search threshold before deciding that no useful memory exists.",
     );
@@ -1800,8 +1802,47 @@ describe("active-memory plugin", () => {
       expect.objectContaining({
         embeddedMode: "memory-only",
         toolsAllow: ["memory_recall", "memory_search", "memory_get"],
+        requiredFirstToolName: "memory_recall",
       }),
     );
+  });
+
+  it("persists zero-tool memory worker debug without direct search fallback", async () => {
+    api.pluginConfig = {
+      agents: ["main"],
+      logging: true,
+    };
+    plugin.register(api as unknown as OpenClawPluginApi);
+    const sessionKey = "agent:main:zero-tool-memory-worker";
+    hoisted.sessionStore[sessionKey] = {
+      sessionId: "s-zero-tool-memory-worker",
+      updatedAt: 0,
+    };
+    runEmbeddedPiAgent.mockResolvedValueOnce({
+      payloads: [{ text: "NONE" }],
+      meta: {
+        memoryOnlyTrace: {
+          phase: "final_assistant_payload",
+          firstAssistantEventMs: 20,
+          finalAssistantPayloadMs: 30,
+          memoryToolCalls: 0,
+          zeroToolRetryCount: 1,
+          warning: "no_memory_tool_call",
+        },
+      },
+    });
+
+    const result = await hooks.before_prompt_build(
+      { prompt: "what is my favorite food?", messages: [] },
+      { agentId: "main", trigger: "user", sessionKey, messageProvider: "webchat" },
+    );
+
+    expect(result).toBeUndefined();
+    expect(runEmbeddedPiAgent).toHaveBeenCalledTimes(1);
+    const lines = getActiveMemoryLines(sessionKey).join("\n");
+    expect(lines).toContain("status=empty");
+    expect(lines).toContain("no_memory_tool_call");
+    expect(lines).toContain("zeroToolRetries=1");
   });
 
   it("persists memory-only phase debug when the subagent times out", async () => {

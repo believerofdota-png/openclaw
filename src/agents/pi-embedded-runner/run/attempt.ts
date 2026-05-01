@@ -534,6 +534,8 @@ type MemoryOnlyEmbeddedTracePhase =
   | "timeout"
   | "error";
 
+type RequiredMemoryOnlyFirstToolName = "memory_recall";
+
 export function createMemoryOnlyEmbeddedTraceTracker(params?: {
   onTrace?: (trace: MemoryOnlyEmbeddedTrace) => void;
   now?: () => number;
@@ -541,6 +543,8 @@ export function createMemoryOnlyEmbeddedTraceTracker(params?: {
   mark: (phase: MemoryOnlyEmbeddedTracePhase) => MemoryOnlyEmbeddedTrace;
   markMemoryToolCall: (toolName: string) => MemoryOnlyEmbeddedTrace;
   markMemoryToolResult: (toolName: string, isError?: boolean) => MemoryOnlyEmbeddedTrace;
+  markZeroToolRetry: () => MemoryOnlyEmbeddedTrace;
+  markNoMemoryToolCall: () => MemoryOnlyEmbeddedTrace;
   snapshot: () => MemoryOnlyEmbeddedTrace;
 } {
   const now = params?.now ?? Date.now;
@@ -601,8 +605,80 @@ export function createMemoryOnlyEmbeddedTraceTracker(params?: {
       }
       return publish();
     },
+    markZeroToolRetry() {
+      trace.zeroToolRetryCount = (trace.zeroToolRetryCount ?? 0) + 1;
+      return publish();
+    },
+    markNoMemoryToolCall() {
+      trace.warning = "no_memory_tool_call";
+      return publish();
+    },
     snapshot: publish,
   };
+}
+
+export function resolveMemoryOnlyRequiredFirstToolName(params: {
+  embeddedMode?: "memory-only";
+  toolsAllow?: string[];
+  requiredFirstToolName?: string;
+}): RequiredMemoryOnlyFirstToolName | undefined {
+  if (!params.requiredFirstToolName) {
+    return undefined;
+  }
+  const requested = normalizeToolName(params.requiredFirstToolName);
+  if (params.embeddedMode !== "memory-only") {
+    throw new Error("requiredFirstToolName is only supported for embeddedMode=memory-only");
+  }
+  if (requested !== "memory_recall") {
+    throw new Error("memory-only requiredFirstToolName must be memory_recall");
+  }
+  const allowSet = new Set((params.toolsAllow ?? []).map((name) => normalizeToolName(name)));
+  if (!allowSet.has(requested)) {
+    throw new Error("memory-only requiredFirstToolName must be included in toolsAllow");
+  }
+  return requested;
+}
+
+export function buildMemoryOnlyRequiredToolPrompt(params: {
+  prompt: string;
+  requiredFirstToolName?: RequiredMemoryOnlyFirstToolName;
+}): string {
+  if (!params.requiredFirstToolName) {
+    return params.prompt;
+  }
+  return [
+    `Before giving a final answer, call ${params.requiredFirstToolName} exactly once with the latest user request as the query.`,
+    "Only after that tool result may you return concise memory context or NONE.",
+    "",
+    params.prompt,
+  ].join("\n");
+}
+
+export function buildMemoryOnlyZeroToolRetryPrompt(params: {
+  prompt: string;
+  requiredFirstToolName: RequiredMemoryOnlyFirstToolName;
+}): string {
+  return [
+    `You returned without searching memory. Call ${params.requiredFirstToolName} now with the latest user request as the query.`,
+    "After the tool result, return concise memory context or NONE. Do not answer the user directly.",
+    "",
+    "Original memory task:",
+    params.prompt,
+  ].join("\n");
+}
+
+export function shouldRetryMemoryOnlyZeroToolResult(params: {
+  requiredFirstToolName?: RequiredMemoryOnlyFirstToolName;
+  assistantText: string;
+  memoryToolCalls?: number;
+  zeroToolRetryCount?: number;
+}): boolean {
+  return Boolean(
+    params.requiredFirstToolName &&
+    params.assistantText.trim() &&
+    (params.memoryToolCalls ?? 0) === 0 &&
+    (params.zeroToolRetryCount ?? 0) === 0,
+  );
 }
 
 function createMemoryOnlyEmbeddedResourceLoader(systemPrompt: string): ResourceLoader {
@@ -658,6 +734,11 @@ async function runMemoryOnlyEmbeddedAttempt(
   if (!isMemoryOnlyEmbeddedToolsAllow(params.toolsAllow)) {
     throw new Error("embeddedMode=memory-only requires toolsAllow to contain only memory tools");
   }
+  const requiredFirstToolName = resolveMemoryOnlyRequiredFirstToolName({
+    embeddedMode: params.embeddedMode,
+    toolsAllow: params.toolsAllow,
+    requiredFirstToolName: params.requiredFirstToolName,
+  });
   const memoryOnlyTrace = createMemoryOnlyEmbeddedTraceTracker({
     onTrace: params.onMemoryOnlyTrace,
   });
@@ -863,9 +944,42 @@ async function runMemoryOnlyEmbeddedAttempt(
     Math.max(1, params.timeoutMs),
   );
 
-  try {
+  const promptOnce = async (prompt: string): Promise<void> => {
     memoryOnlyTrace.mark("prompt_submitted");
-    await abortable(session.prompt(params.prompt));
+    await abortable(session.prompt(prompt));
+  };
+
+  try {
+    await promptOnce(
+      buildMemoryOnlyRequiredToolPrompt({
+        prompt: params.prompt,
+        requiredFirstToolName,
+      }),
+    );
+    const firstAssistant = findLastAssistantMessage(session.messages.slice());
+    const firstAssistantText =
+      readAssistantMessageText(firstAssistant) || assistantDeltaText.trim();
+    const traceAfterFirstPrompt = memoryOnlyTrace.snapshot();
+    if (
+      requiredFirstToolName &&
+      shouldRetryMemoryOnlyZeroToolResult({
+        requiredFirstToolName,
+        assistantText: firstAssistantText,
+        memoryToolCalls: traceAfterFirstPrompt.memoryToolCalls,
+        zeroToolRetryCount: traceAfterFirstPrompt.zeroToolRetryCount,
+      })
+    ) {
+      memoryOnlyTrace.markZeroToolRetry();
+      await promptOnce(
+        buildMemoryOnlyZeroToolRetryPrompt({
+          prompt: params.prompt,
+          requiredFirstToolName,
+        }),
+      );
+    }
+    if (requiredFirstToolName && (memoryOnlyTrace.snapshot().memoryToolCalls ?? 0) === 0) {
+      memoryOnlyTrace.markNoMemoryToolCall();
+    }
   } catch (err) {
     promptError = err;
     promptErrorSource = "prompt";

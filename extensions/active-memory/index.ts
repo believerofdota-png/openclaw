@@ -174,6 +174,7 @@ type ActiveMemorySearchDebug = {
   memoryToolCalls?: number;
   memoryToolResults?: number;
   memoryToolErrors?: number;
+  zeroToolRetryCount?: number;
   warning?: string;
   action?: string;
   error?: string;
@@ -916,6 +917,7 @@ function buildRecallPrompt(params: {
     "Your job is to search memory and return only the most relevant memory context for that model.",
     "You receive conversation context, including the user's latest message.",
     "Use only the available memory tools.",
+    "You must call memory_recall once before returning NONE.",
     "Prefer memory_recall when available.",
     "If memory_recall is unavailable, use memory_search and memory_get.",
     "When searching for preference or habit recall, use a permissive recall limit or memory_search threshold before deciding that no useful memory exists.",
@@ -1299,6 +1301,10 @@ function formatActiveMemoryTraceForLog(searchDebug: ActiveMemorySearchDebug | un
   if (timeoutPhase) {
     parts.push(`timeoutPhase=${timeoutPhase}`);
   }
+  const warning = sanitizeDebugText(searchDebug.warning ?? "");
+  if (warning) {
+    parts.push(`warning=${warning}`);
+  }
   for (const [label, value] of [
     ["setupMs", searchDebug.setupCompleteMs],
     ["promptMs", searchDebug.promptSubmittedMs],
@@ -1309,6 +1315,7 @@ function formatActiveMemoryTraceForLog(searchDebug: ActiveMemorySearchDebug | un
     ["toolCalls", searchDebug.memoryToolCalls],
     ["toolResults", searchDebug.memoryToolResults],
     ["toolErrors", searchDebug.memoryToolErrors],
+    ["zeroToolRetries", searchDebug.zeroToolRetryCount],
   ] as const) {
     if (typeof value === "number" && Number.isFinite(value)) {
       parts.push(`${label}=${Math.max(0, Math.round(value))}`);
@@ -1369,6 +1376,7 @@ function buildPluginDebugLine(params: {
     ["toolCalls", params.searchDebug?.memoryToolCalls],
     ["toolResults", params.searchDebug?.memoryToolResults],
     ["toolErrors", params.searchDebug?.memoryToolErrors],
+    ["zeroToolRetries", params.searchDebug?.zeroToolRetryCount],
   ] as const) {
     if (typeof value === "number" && Number.isFinite(value)) {
       debugParts.push(`${label}=${Math.max(0, Math.round(value))}`);
@@ -1654,6 +1662,7 @@ function normalizeSearchDebug(value: unknown): ActiveMemorySearchDebug | undefin
     memoryToolCalls: numberField("memoryToolCalls"),
     memoryToolResults: numberField("memoryToolResults"),
     memoryToolErrors: numberField("memoryToolErrors"),
+    zeroToolRetryCount: numberField("zeroToolRetryCount"),
     warning: normalizeOptionalString(debug.warning) ?? normalizeOptionalString(debug.reason),
     action: normalizeOptionalString(debug.action),
     error: normalizeOptionalString(debug.error),
@@ -1675,6 +1684,7 @@ function normalizeSearchDebug(value: unknown): ActiveMemorySearchDebug | undefin
     typeof normalized.memoryToolCalls === "number" ||
     typeof normalized.memoryToolResults === "number" ||
     typeof normalized.memoryToolErrors === "number" ||
+    typeof normalized.zeroToolRetryCount === "number" ||
     normalized.warning ||
     normalized.action ||
     normalized.error
@@ -2239,6 +2249,7 @@ async function runRecallSubagent(params: {
         trigger: "manual",
         embeddedMode: "memory-only",
         toolsAllow: ["memory_recall", "memory_search", "memory_get"],
+        requiredFirstToolName: "memory_recall",
         disableMessageTool: true,
         bootstrapContextMode: "lightweight",
         verboseLevel: "off",

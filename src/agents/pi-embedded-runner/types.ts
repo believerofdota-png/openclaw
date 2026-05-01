@@ -119,6 +119,8 @@ export type MemoryOnlyEmbeddedTrace = {
   memoryToolCalls?: number;
   memoryToolResults?: number;
   memoryToolErrors?: number;
+  zeroToolRetryCount?: number;
+  warning?: string;
 };
 
 export type EmbeddedRunLivenessState = "working" | "paused" | "blocked" | "abandoned";

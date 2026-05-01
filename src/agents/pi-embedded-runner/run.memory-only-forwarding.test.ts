@@ -27,6 +27,7 @@ describe("runEmbeddedPiAgent memory-only forwarding", () => {
       runId: "run-memory-only-forwarding",
       embeddedMode: "memory-only",
       toolsAllow: ["memory_recall", "memory_search", "memory_get"],
+      requiredFirstToolName: "memory_recall",
       bootstrapContextMode: "lightweight",
     });
 
@@ -34,6 +35,7 @@ describe("runEmbeddedPiAgent memory-only forwarding", () => {
       expect.objectContaining({
         embeddedMode: "memory-only",
         toolsAllow: ["memory_recall", "memory_search", "memory_get"],
+        requiredFirstToolName: "memory_recall",
         bootstrapContextMode: "lightweight",
       }),
     );
