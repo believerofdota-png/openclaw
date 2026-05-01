@@ -115,9 +115,10 @@ function readSessionsSendHookTask(
       waitRunId: normalizeOptionalString(
         typeof rawRuntime?.waitRunId === "string" ? rawRuntime.waitRunId : undefined,
       ),
-      roundOneReply: normalizeOptionalString(
-        typeof rawRuntime?.roundOneReply === "string" ? rawRuntime.roundOneReply : undefined,
-      ),
+      // Trust boundary: callers may pass arbitrary task/runtime metadata in tool args.
+      // Do not propagate caller-supplied roundOneReply into delegated announce seeding;
+      // only plugin-owned dispatch results or core-verified reply history may seed it.
+      roundOneReply: undefined,
       announceTimeoutMs:
         readOptionalFiniteNumber(rawRuntime?.announceTimeoutMs) ?? defaults.announceTimeoutMs,
       maxPingPongTurns:
@@ -366,19 +367,6 @@ export function createSessionsSendTool(opts?: {
         });
       }
 
-      // Capture the pre-run assistant snapshot before starting the nested run.
-      // Fast in-process test doubles and short-circuit agent paths can finish
-      // before we reach the post-run read, which would otherwise make the new
-      // reply look like the baseline and hide it from the caller.
-      const baselineReply =
-        timeoutSeconds === 0
-          ? undefined
-          : await readLatestAssistantReplySnapshot({
-              sessionKey: resolvedKey,
-              limit: SESSIONS_SEND_REPLY_HISTORY_LIMIT,
-              callGateway: gatewayCall,
-            });
-
       const agentMessageContext = buildAgentToAgentMessageContext({
         requesterSessionKey: opts?.agentSessionKey,
         requesterChannel: opts?.agentChannel,
@@ -441,8 +429,9 @@ export function createSessionsSendTool(opts?: {
           }
           const delegatedWaitRunId = normalizeOptionalString(hookResult.dispatch.waitRunId);
           const delegatedRunId = delegatedWaitRunId ?? hookResult.dispatch.taskId;
+          const delegatedRoundOneReply = normalizeOptionalString(hookResult.dispatch.roundOneReply);
           if (timeoutSeconds === 0) {
-            startA2AFlow(hookTask?.runtime?.roundOneReply, delegatedWaitRunId);
+            startA2AFlow(delegatedRoundOneReply, delegatedWaitRunId);
             return jsonResult({
               runId: delegatedRunId,
               status: "accepted",
@@ -458,12 +447,17 @@ export function createSessionsSendTool(opts?: {
               sessionKey: displayKey,
             });
           }
+          const delegatedBaselineReply = await readLatestAssistantReplySnapshot({
+            sessionKey: resolvedKey,
+            limit: SESSIONS_SEND_REPLY_HISTORY_LIMIT,
+            callGateway: gatewayCall,
+          });
           const delegatedResult = await waitForAgentRunAndReadUpdatedAssistantReply({
             runId: delegatedWaitRunId,
             sessionKey: resolvedKey,
             timeoutMs,
             limit: SESSIONS_SEND_REPLY_HISTORY_LIMIT,
-            baseline: baselineReply,
+            baseline: delegatedBaselineReply,
             callGateway: gatewayCall,
           });
           if (delegatedResult.status === "timeout") {
@@ -483,7 +477,7 @@ export function createSessionsSendTool(opts?: {
             });
           }
           const reply = delegatedResult.replyText;
-          startA2AFlow(hookTask?.runtime?.roundOneReply ?? reply ?? undefined);
+          startA2AFlow(delegatedRoundOneReply ?? reply ?? undefined);
           return jsonResult({
             runId: delegatedRunId,
             status: "ok",
@@ -528,6 +522,14 @@ export function createSessionsSendTool(opts?: {
           delivery,
         });
       }
+
+      // Capture the pre-run assistant snapshot only after plugin hooks declined.
+      // Hook-owned delivery must not be blocked by local reply-history assumptions.
+      const baselineReply = await readLatestAssistantReplySnapshot({
+        sessionKey: resolvedKey,
+        limit: SESSIONS_SEND_REPLY_HISTORY_LIMIT,
+        callGateway: gatewayCall,
+      });
 
       const start = await startAgentRun({
         callGateway: gatewayCall,

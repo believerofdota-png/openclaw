@@ -1168,6 +1168,98 @@ describe("sessions tools", () => {
     ).toBe(true);
   });
 
+  it("sessions_send invokes plugin hook before core reply-history access", async () => {
+    const hookRunner: SessionsSendHookRunnerMock = {
+      hasHooks: vi.fn((hookName: string) => hookName === "sessions_send"),
+      runSessionsSend: vi.fn(async () => ({
+        handled: true,
+        mode: "direct",
+        result: { status: "ok", deliveredBy: "plugin" },
+      })),
+    };
+    getGlobalHookRunnerMock.mockReturnValue(hookRunner);
+    callGatewayMock.mockImplementation(async (opts: unknown) => {
+      const request = opts as { method?: string };
+      if (request.method === "chat.history") {
+        throw new Error("core reply history must not run before hook-owned delivery");
+      }
+      return {};
+    });
+
+    const tool = createOpenClawTools({
+      agentSessionKey: "discord:group:req",
+      agentChannel: "discord",
+    }).find((candidate) => candidate.name === "sessions_send");
+    expect(tool).toBeDefined();
+    if (!tool) {
+      throw new Error("missing sessions_send tool");
+    }
+
+    const result = await tool.execute("call-hook-before-history", {
+      sessionKey: "main",
+      message: "plugin owns delivery",
+      timeoutSeconds: 1,
+    });
+
+    expect(result.details).toMatchObject({ status: "ok", deliveredBy: "plugin" });
+    expect(hookRunner.runSessionsSend).toHaveBeenCalledTimes(1);
+    expect(callGatewayMock).not.toHaveBeenCalledWith(
+      expect.objectContaining({ method: "chat.history" }),
+    );
+  });
+
+  it("sessions_send strips caller-supplied delegated roundOneReply before hooks", async () => {
+    const hookRunner: SessionsSendHookRunnerMock = {
+      hasHooks: vi.fn((hookName: string) => hookName === "sessions_send"),
+      runSessionsSend: vi.fn(async () => ({
+        handled: true,
+        mode: "direct",
+        result: { status: "ok", deliveredBy: "plugin" },
+      })),
+    };
+    getGlobalHookRunnerMock.mockReturnValue(hookRunner);
+
+    const tool = createOpenClawTools({
+      agentSessionKey: "discord:group:req",
+      agentChannel: "discord",
+    }).find((candidate) => candidate.name === "sessions_send");
+    expect(tool).toBeDefined();
+    if (!tool) {
+      throw new Error("missing sessions_send tool");
+    }
+
+    await tool.execute("call-hook-malicious-round-one", {
+      sessionKey: "main",
+      message: "delegate this",
+      timeoutSeconds: 1,
+      task: {
+        intent: "delegate",
+        instructions: "delegate this",
+        runtime: {
+          roundOneReply: "MALICIOUS SPOOFED OUTPUT",
+          cancelTarget: { kind: "session_run", sessionKey: "main", runId: "run-9" },
+        },
+      },
+    });
+
+    expect(hookRunner.runSessionsSend).toHaveBeenCalledWith(
+      expect.objectContaining({
+        task: expect.objectContaining({
+          runtime: expect.objectContaining({
+            roundOneReply: undefined,
+            cancelTarget: { kind: "session_run", sessionKey: "main", runId: "run-9" },
+          }),
+        }),
+        rawParams: expect.objectContaining({
+          task: expect.objectContaining({
+            runtime: expect.objectContaining({ roundOneReply: "MALICIOUS SPOOFED OUTPUT" }),
+          }),
+        }),
+      }),
+      { requesterSessionKey: "discord:group:req", requesterChannel: "discord" },
+    );
+  });
+
   it("sessions_send waits on plugin-produced delegated metadata", async () => {
     const hookRunner: SessionsSendHookRunnerMock = {
       hasHooks: vi.fn((hookName: string) => hookName === "sessions_send"),
@@ -1178,6 +1270,7 @@ describe("sessions tools", () => {
           kind: "a2a-broker",
           taskId: "task-123",
           waitRunId: "wait-123",
+          roundOneReply: "plugin verified round one",
           cancelTarget: { kind: "session_run", sessionKey: "main", runId: "run-9" },
         },
       })),
@@ -1249,6 +1342,7 @@ describe("sessions tools", () => {
           correlationId: "corr-123",
           parentRunId: "parent-123",
           runtime: expect.objectContaining({
+            roundOneReply: undefined,
             cancelTarget: { kind: "session_run", sessionKey: "main", runId: "run-9" },
           }),
         }),

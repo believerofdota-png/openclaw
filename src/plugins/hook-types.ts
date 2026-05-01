@@ -334,6 +334,11 @@ export type PluginHookSessionsSendResult =
         kind: "a2a-broker";
         taskId: string;
         waitRunId?: string;
+        /**
+         * Plugin-owned, verified first-round reply text for delegated announce seeding.
+         * Core must not derive this from caller-supplied tool args.
+         */
+        roundOneReply?: string;
         cancelTarget?: PluginHookSessionsSendCancelTarget;
       };
     }
