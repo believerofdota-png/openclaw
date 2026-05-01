@@ -33,7 +33,7 @@ Run `openclaw cron --help` for the full command surface. See [Cron jobs](/automa
 
 ## Delivery
 
-`openclaw cron list` and `openclaw cron show <job-id>` preview the resolved delivery route. For `channel: "last"`, the preview shows whether the route resolved from the main or current session, or will fail closed.
+`openclaw cron list` and `openclaw cron show <job-id>` preview the resolved delivery route. `openclaw cron get <job-id>` returns the stored job definition for scripting. For `channel: "last"`, the preview shows whether the route resolved from the main or current session, or will fail closed.
 
 <Note>
 Isolated `cron add` jobs default to `--announce` delivery. Use `--no-deliver` to keep output internal. `--deliver` remains as a deprecated alias for `--announce`.
@@ -209,6 +209,7 @@ Manual run and inspection:
 
 ```bash
 openclaw cron list
+openclaw cron get <job-id>
 openclaw cron show <job-id>
 openclaw cron run <job-id>
 openclaw cron run <job-id> --due
