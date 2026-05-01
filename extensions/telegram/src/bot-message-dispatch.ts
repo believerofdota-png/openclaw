@@ -62,6 +62,7 @@ import {
   buildTelegramNativeQuoteCandidate,
   type TelegramNativeQuoteCandidateByMessageId,
 } from "./bot/native-quote.js";
+import { isTrustedTelegramPolicyThreadSessionKey } from "./bot/thread-policy.js";
 import type { TelegramStreamMode } from "./bot/types.js";
 import type { TelegramInlineButtons } from "./button-types.js";
 import { createTelegramDraftStream } from "./draft-stream.js";
@@ -645,6 +646,11 @@ export const dispatchTelegramMessage = async ({
     chatId: String(chatId),
     accountId: route.accountId,
     sessionKeyForInternalHooks: ctxPayload.SessionKey,
+    trustThreadSessionKey: isTrustedTelegramPolicyThreadSessionKey({
+      sessionKey: ctxPayload.SessionKey,
+      chatId,
+      thread: threadSpec,
+    }),
     mirrorIsGroup: isGroup,
     mirrorGroupId: isGroup ? String(chatId) : undefined,
     token: opts.token,
@@ -665,6 +671,18 @@ export const dispatchTelegramMessage = async ({
   };
   const silentErrorReplies = telegramCfg.silentErrorReplies === true;
   const isDmTopic = !isGroup && threadSpec.scope === "dm" && threadSpec.id != null;
+  const policySessionKey =
+    ctxPayload.CommandSource === "native"
+      ? (ctxPayload.CommandTargetSessionKey ?? ctxPayload.SessionKey)
+      : ctxPayload.SessionKey;
+  const trustPolicyThreadSessionKey = isTrustedTelegramPolicyThreadSessionKey({
+    sessionKey: policySessionKey,
+    chatId,
+    thread: threadSpec,
+  });
+  const dispatchCtxPayload = trustPolicyThreadSessionKey
+    ? { ...ctxPayload, TrustedThreadSessionKey: true }
+    : ctxPayload;
   let queuedFinal = false;
   let hadErrorReplyFailureOrSkip = false;
   let isFirstTurnInSession = false;
@@ -864,10 +882,21 @@ export const dispatchTelegramMessage = async ({
             record: context.turn.record,
             runDispatch: () =>
               telegramDeps.dispatchReplyWithBufferedBlockDispatcher({
-                ctx: ctxPayload,
+                ctx: dispatchCtxPayload,
                 cfg,
                 dispatcherOptions: {
                   ...replyPipeline,
+                  ...(trustPolicyThreadSessionKey
+                    ? {
+                        silentReplyContext: {
+                          cfg,
+                          sessionKey: policySessionKey,
+                          surface: "telegram",
+                          conversationType: "internal" as const,
+                          trustThreadSessionKey: true,
+                        },
+                      }
+                    : {}),
                   beforeDeliver: async (payload) => payload,
                   deliver: async (payload, info) => {
                     if (isDispatchSuperseded()) {
@@ -1302,15 +1331,12 @@ export const dispatchTelegramMessage = async ({
   }
 
   if (!queuedFinal && !sentFallback && !dispatchError && !deliverySummary.delivered) {
-    const policySessionKey =
-      ctxPayload.CommandSource === "native"
-        ? (ctxPayload.CommandTargetSessionKey ?? ctxPayload.SessionKey)
-        : ctxPayload.SessionKey;
     const silentReplyFallback = projectOutboundPayloadPlanForDelivery(
       createOutboundPayloadPlan([{ text: "NO_REPLY" }], {
         cfg,
         sessionKey: policySessionKey,
         surface: "telegram",
+        trustThreadSessionKey: trustPolicyThreadSessionKey,
       }),
     );
     if (silentReplyFallback.length > 0) {
