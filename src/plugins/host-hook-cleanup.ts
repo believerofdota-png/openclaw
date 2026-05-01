@@ -7,6 +7,7 @@ import { normalizeLowercaseStringOrEmpty } from "../shared/string-coerce.js";
 import { cleanupPluginSessionSchedulerJobs, clearPluginRunContext } from "./host-hook-runtime.js";
 import type { PluginHostCleanupReason } from "./host-hooks.js";
 import type { PluginRegistry } from "./registry-types.js";
+import { getActivePluginRegistry } from "./runtime.js";
 import { normalizeSessionEntrySlotKey } from "./session-entry-slot-keys.js";
 
 export type PluginHostCleanupFailure = {
@@ -169,7 +170,10 @@ export async function runPluginHostCleanup(params: {
   runId?: string;
   preserveSchedulerJobIds?: ReadonlySet<string>;
 }): Promise<PluginHostCleanupResult> {
-  const sessionEntrySlotKeys = collectSessionEntrySlotKeys(params.registry, params.pluginId);
+  const sessionEntrySlotKeys = collectSessionEntrySlotKeys(
+    params.registry ?? getActivePluginRegistry(),
+    params.pluginId,
+  );
   const persistentCleanupCount =
     params.reason === "restart"
       ? 0
