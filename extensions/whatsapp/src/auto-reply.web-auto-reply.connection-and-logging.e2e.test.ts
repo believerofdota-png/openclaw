@@ -135,6 +135,89 @@ describe("web auto-reply connection", () => {
     }
   });
 
+  it("stops cleanly when openConnection throws a Boom 428 during opening phase", async () => {
+    // Regression for #75736: a 428 thrown during the Baileys handshake previously
+    // escaped the WhatsApp reconnect loop and surfaced as a generic channel exit.
+    // The listenerFactory here stands in for any throw from openConnection (e.g.
+    // waitForWaConnection rejecting with 428) since both paths hit the same catch.
+    const boom428 = {
+      output: {
+        statusCode: 428,
+        payload: { error: "Precondition Required", message: "Connection Terminated" },
+      },
+    };
+    const listenerFactory = vi.fn(async () => {
+      throw boom428;
+    });
+
+    const sleep = vi.fn(async () => {});
+    const { runtime, run } = startWebAutoReplyMonitor({
+      monitorWebChannelFn: monitorWebChannel as never,
+      listenerFactory,
+      sleep,
+      reconnect: { initialMs: 10, maxMs: 10, maxAttempts: 3, factor: 1.1 },
+    });
+
+    await run;
+
+    expect(listenerFactory).toHaveBeenCalledTimes(1);
+    expect(sleep).not.toHaveBeenCalled();
+    expect(runtime.error).toHaveBeenCalledWith(expect.stringContaining("status 428"));
+    expect(runtime.error).toHaveBeenCalledWith(
+      expect.stringContaining("session expired or precondition required"),
+    );
+    expect(runtime.error).toHaveBeenCalledWith(expect.stringContaining("Stopping web monitoring"));
+  });
+
+  it("treats status 428 as non-retryable and stops without retrying", async () => {
+    const sleep = vi.fn(async () => {});
+    const scripted = createScriptedWebListenerFactory();
+    const { runtime, controller, run } = startWebAutoReplyMonitor({
+      monitorWebChannelFn: monitorWebChannel as never,
+      listenerFactory: scripted.listenerFactory,
+      sleep,
+      reconnect: { initialMs: 10, maxMs: 10, maxAttempts: 3, factor: 1.1 },
+    });
+
+    await vi.waitFor(
+      () => {
+        expect(scripted.getListenerCount()).toBe(1);
+      },
+      { timeout: 250, interval: 2 },
+    );
+    scripted.resolveClose(0, {
+      status: 428,
+      isLoggedOut: false,
+      error: "Connection Terminated",
+    });
+
+    const completedQuickly = await Promise.race([
+      run.then(() => true),
+      new Promise<boolean>((resolve) => setTimeout(() => resolve(false), 60)),
+    ]);
+
+    if (!completedQuickly) {
+      await vi.waitFor(
+        () => {
+          expect(scripted.getListenerCount()).toBeGreaterThanOrEqual(2);
+        },
+        { timeout: 250, interval: 2 },
+      );
+      controller.abort();
+      scripted.resolveClose(1, { status: 499, isLoggedOut: false, error: "aborted" });
+      await run;
+    }
+
+    expect(completedQuickly).toBe(true);
+    expect(scripted.getListenerCount()).toBe(1);
+    expect(sleep).not.toHaveBeenCalled();
+    expect(runtime.error).toHaveBeenCalledWith(expect.stringContaining("status 428"));
+    expect(runtime.error).toHaveBeenCalledWith(
+      expect.stringContaining("session expired or precondition required"),
+    );
+    expect(runtime.error).toHaveBeenCalledWith(expect.stringContaining("Stopping web monitoring"));
+  });
+
   it("treats status 440 as non-retryable and stops without retrying", async () => {
     const sleep = vi.fn(async () => {});
     const scripted = createScriptedWebListenerFactory();
