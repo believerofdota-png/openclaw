@@ -1,35 +1,44 @@
 import type { OpenClawConfig } from "openclaw/plugin-sdk/config-types";
 import { describe, expect, test } from "vitest";
+import type { ResolvedSlackAccount } from "../../accounts.js";
+import type { SlackMessageEvent } from "../../types.js";
+import type { SlackRoutingContextDeps } from "./prepare-routing.js";
 import { resolveSlackRoutingContext } from "./prepare-routing.js";
 
-const buildDeps = (mode: "all" | "off" | "first" | "batched") => ({
-  ctx: {
-    cfg: { channels: { slack: { enabled: true, replyToMode: mode } } } as OpenClawConfig,
-    teamId: "T1",
-    threadInheritParent: false,
-    threadHistoryScope: "thread" as const,
-  },
+const buildDeps = (mode: "all" | "off" | "first" | "batched"): SlackRoutingContextDeps => ({
+  cfg: {
+    session: {},
+    channels: { slack: { enabled: true, replyToMode: mode } },
+  } as OpenClawConfig,
+  teamId: "T1",
+  threadInheritParent: false,
+  threadHistoryScope: "thread",
 });
 
-const buildAccount = (mode: "all" | "off" | "first" | "batched") =>
-  ({
-    accountId: "default",
-    config: { replyToMode: mode },
-    replyToMode: mode,
-  }) as any;
+const buildAccount = (mode: "all" | "off" | "first" | "batched"): ResolvedSlackAccount => ({
+  accountId: "default",
+  enabled: true,
+  botTokenSource: "config",
+  appTokenSource: "config",
+  userTokenSource: "none",
+  config: { replyToMode: mode },
+  replyToMode: mode,
+});
 
 const buildMessage = (params: {
   ts: string;
   thread_ts?: string;
   channel?: string;
   text?: string;
-}) =>
-  ({
-    ts: params.ts,
-    thread_ts: params.thread_ts,
-    channel: params.channel || "C1",
-    text: params.text || "test message",
-  }) as any;
+}): SlackMessageEvent => ({
+  type: "message",
+  ts: params.ts,
+  thread_ts: params.thread_ts,
+  channel: params.channel || "C1",
+  channel_type: "channel",
+  user: "U1",
+  text: params.text || "test message",
+});
 
 describe("Slack Routing Matrix (Race Condition Proof)", () => {
   test.each`
@@ -49,7 +58,7 @@ describe("Slack Routing Matrix (Race Condition Proof)", () => {
     ${"Fallback - all"}    | ${"all"}     | ${false} | ${false}  | ${false} | ${true}
     ${"Fallback - off"}    | ${"off"}     | ${false} | ${false}  | ${false} | ${false}
   `("$desc ($mode)", ({ mode, isRoom, isGroupDm, isDm, expectedDistinct }) => {
-    const { ctx } = buildDeps(mode);
+    const ctx = buildDeps(mode);
     const account = buildAccount(mode);
 
     const ts1 = "1770408518.451689";
@@ -81,7 +90,7 @@ describe("Slack Routing Matrix (Race Condition Proof)", () => {
   });
 
   test("should correctly seed thread context for top-level messages", () => {
-    const { ctx } = buildDeps("all");
+    const ctx = buildDeps("all");
     const account = buildAccount("all");
     const ts = "12345.678";
 
@@ -101,7 +110,7 @@ describe("Slack Routing Matrix (Race Condition Proof)", () => {
   });
 
   test("reply should inherit session from its parent thread", () => {
-    const { ctx } = buildDeps("all");
+    const ctx = buildDeps("all");
     const account = buildAccount("all");
     const rootTs = "1000.001";
     const replyTs = "1000.005";
