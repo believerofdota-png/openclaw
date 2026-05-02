@@ -43,6 +43,18 @@ export type CronFieldErrors = Partial<Record<CronFieldKey, string>>;
 export type CronJobsScheduleKindFilter = "all" | "at" | "every" | "cron";
 export type CronJobsLastStatusFilter = "all" | "ok" | "error" | "skipped";
 
+function resolveCronJobScheduleKind(
+  job: CronJob,
+): Exclude<CronJobsScheduleKindFilter, "all"> | null {
+  const kind = (job as { schedule?: { kind?: unknown } }).schedule?.kind;
+  return kind === "at" || kind === "every" || kind === "cron" ? kind : null;
+}
+
+function resolveCronJobPayloadKind(job: CronJob): "systemEvent" | "agentTurn" | null {
+  const kind = (job as { payload?: { kind?: unknown } }).payload?.kind;
+  return kind === "systemEvent" || kind === "agentTurn" ? kind : null;
+}
+
 export type CronState = {
   client: GatewayBrowserClient | null;
   connected: boolean;
@@ -357,9 +369,10 @@ export function getVisibleCronJobs(
   state: Pick<CronState, "cronJobs" | "cronJobsScheduleKindFilter" | "cronJobsLastStatusFilter">,
 ): CronJob[] {
   return state.cronJobs.filter((job) => {
+    const scheduleKind = resolveCronJobScheduleKind(job);
     if (
       state.cronJobsScheduleKindFilter !== "all" &&
-      job.schedule.kind !== state.cronJobsScheduleKindFilter
+      scheduleKind !== state.cronJobsScheduleKindFilter
     ) {
       return false;
     }
@@ -439,6 +452,20 @@ function parseStaggerSchedule(
 
 function jobToForm(job: CronJob, prev: CronFormState): CronFormState {
   const failureAlert = job.failureAlert;
+  const scheduleKind = resolveCronJobScheduleKind(job) ?? prev.scheduleKind;
+  const payloadKind = resolveCronJobPayloadKind(job) ?? prev.payloadKind;
+  const payload = (
+    job as {
+      payload?: {
+        text?: unknown;
+        message?: unknown;
+        model?: unknown;
+        thinking?: unknown;
+        lightContext?: unknown;
+        timeoutSeconds?: unknown;
+      };
+    }
+  ).payload;
   const next: CronFormState = {
     ...prev,
     name: job.name,
@@ -448,7 +475,7 @@ function jobToForm(job: CronJob, prev: CronFormState): CronFormState {
     clearAgent: false,
     enabled: job.enabled,
     deleteAfterRun: job.deleteAfterRun ?? false,
-    scheduleKind: job.schedule.kind,
+    scheduleKind,
     scheduleAt: "",
     everyAmount: prev.everyAmount,
     everyUnit: prev.everyUnit,
@@ -459,12 +486,20 @@ function jobToForm(job: CronJob, prev: CronFormState): CronFormState {
     staggerUnit: "seconds",
     sessionTarget: job.sessionTarget,
     wakeMode: job.wakeMode,
-    payloadKind: job.payload.kind,
-    payloadText: job.payload.kind === "systemEvent" ? job.payload.text : job.payload.message,
-    payloadModel: job.payload.kind === "agentTurn" ? (job.payload.model ?? "") : "",
-    payloadThinking: job.payload.kind === "agentTurn" ? (job.payload.thinking ?? "") : "",
-    payloadLightContext:
-      job.payload.kind === "agentTurn" ? job.payload.lightContext === true : false,
+    payloadKind,
+    payloadText:
+      payloadKind === "systemEvent"
+        ? typeof payload?.text === "string"
+          ? payload.text
+          : ""
+        : typeof payload?.message === "string"
+          ? payload.message
+          : "",
+    payloadModel:
+      payloadKind === "agentTurn" && typeof payload?.model === "string" ? payload.model : "",
+    payloadThinking:
+      payloadKind === "agentTurn" && typeof payload?.thinking === "string" ? payload.thinking : "",
+    payloadLightContext: payloadKind === "agentTurn" ? payload?.lightContext === true : false,
     deliveryMode: job.delivery?.mode ?? "none",
     deliveryChannel: job.delivery?.channel ?? CRON_CHANNEL_LAST,
     deliveryTo: job.delivery?.to ?? "",
@@ -498,21 +533,34 @@ function jobToForm(job: CronJob, prev: CronFormState): CronFormState {
     failureAlertAccountId:
       failureAlert && typeof failureAlert === "object" ? (failureAlert.accountId ?? "") : "",
     timeoutSeconds:
-      job.payload.kind === "agentTurn" && typeof job.payload.timeoutSeconds === "number"
-        ? String(job.payload.timeoutSeconds)
+      payloadKind === "agentTurn" && typeof payload?.timeoutSeconds === "number"
+        ? String(payload.timeoutSeconds)
         : "",
   };
 
-  if (job.schedule.kind === "at") {
-    next.scheduleAt = formatDateTimeLocal(job.schedule.at);
-  } else if (job.schedule.kind === "every") {
-    const parsed = parseEverySchedule(job.schedule.everyMs);
+  const schedule = (
+    job as {
+      schedule?: {
+        at?: unknown;
+        everyMs?: unknown;
+        expr?: unknown;
+        tz?: unknown;
+        staggerMs?: unknown;
+      };
+    }
+  ).schedule;
+  if (scheduleKind === "at" && typeof schedule?.at === "string") {
+    next.scheduleAt = formatDateTimeLocal(schedule.at);
+  } else if (scheduleKind === "every" && typeof schedule?.everyMs === "number") {
+    const parsed = parseEverySchedule(schedule.everyMs);
     next.everyAmount = parsed.everyAmount;
     next.everyUnit = parsed.everyUnit;
-  } else {
-    next.cronExpr = job.schedule.expr;
-    next.cronTz = job.schedule.tz ?? "";
-    const staggerFields = parseStaggerSchedule(job.schedule.staggerMs);
+  } else if (scheduleKind === "cron") {
+    next.cronExpr = typeof schedule?.expr === "string" ? schedule.expr : "";
+    next.cronTz = typeof schedule?.tz === "string" ? schedule.tz : "";
+    const staggerFields = parseStaggerSchedule(
+      typeof schedule?.staggerMs === "number" ? schedule.staggerMs : undefined,
+    );
     next.scheduleExact = staggerFields.scheduleExact;
     next.staggerAmount = staggerFields.staggerAmount;
     next.staggerUnit = staggerFields.staggerUnit;
