@@ -9,7 +9,10 @@ import { sanitizeForLog } from "../terminal/ansi.js";
 import { resolveUserPath } from "../utils.js";
 import { resolveCompatibilityHostVersion } from "../version.js";
 import { loadBundleManifest } from "./bundle-manifest.js";
-import { normalizePluginsConfigWithResolver } from "./config-policy.js";
+import {
+  normalizePluginsConfigWithResolver,
+  type NormalizedPluginsConfig,
+} from "./config-policy.js";
 import { discoverOpenClawPlugins, type PluginCandidate } from "./discovery.js";
 import { loadInstalledPluginIndexInstallRecordsSync } from "./installed-plugin-index-record-reader.js";
 import type { PluginManifestCommandAlias } from "./manifest-command-aliases.js";
@@ -411,6 +414,17 @@ function buildBundleRecord(params: {
   };
 }
 
+function pushDiagnosticIfAbsent(
+  diagnostics: PluginDiagnostic[],
+  diagnostic: PluginDiagnostic,
+): void {
+  const key = `${diagnostic.pluginId ?? ""}::${diagnostic.message}`;
+  if (diagnostics.some((d) => `${d.pluginId ?? ""}::${d.message}` === key)) {
+    return;
+  }
+  diagnostics.push(diagnostic);
+}
+
 function pushProviderAuthEnvVarsCompatDiagnostic(params: {
   record: PluginManifestRecord;
   diagnostics: PluginDiagnostic[];
@@ -425,7 +439,7 @@ function pushProviderAuthEnvVarsCompatDiagnostic(params: {
   if (providerIds.length === 0) {
     return;
   }
-  params.diagnostics.push({
+  pushDiagnosticIfAbsent(params.diagnostics, {
     level: "warn",
     pluginId: sanitizeForLog(params.record.id),
     source: sanitizeForLog(params.record.manifestPath),
@@ -436,8 +450,12 @@ function pushProviderAuthEnvVarsCompatDiagnostic(params: {
 function pushNonBundledChannelConfigDescriptorDiagnostic(params: {
   record: PluginManifestRecord;
   diagnostics: PluginDiagnostic[];
+  normalized?: NormalizedPluginsConfig;
 }): void {
   if (params.record.origin === "bundled" || params.record.format === "bundle") {
+    return;
+  }
+  if (params.normalized?.entries[params.record.id]?.enabled === false) {
     return;
   }
   const declaredChannels = params.record.channels
@@ -454,7 +472,7 @@ function pushNonBundledChannelConfigDescriptorDiagnostic(params: {
     return;
   }
   const safeMissingChannels = missingChannels.map(sanitizeForLog);
-  params.diagnostics.push({
+  pushDiagnosticIfAbsent(params.diagnostics, {
     level: "warn",
     pluginId: sanitizeForLog(params.record.id),
     source: sanitizeForLog(params.record.manifestPath),
@@ -465,9 +483,11 @@ function pushNonBundledChannelConfigDescriptorDiagnostic(params: {
 function pushManifestCompatibilityDiagnostics(params: {
   record: PluginManifestRecord;
   diagnostics: PluginDiagnostic[];
+  normalized?: NormalizedPluginsConfig;
 }): void {
-  pushProviderAuthEnvVarsCompatDiagnostic(params);
-  pushNonBundledChannelConfigDescriptorDiagnostic(params);
+  const base = { record: params.record, diagnostics: params.diagnostics };
+  pushProviderAuthEnvVarsCompatDiagnostic(base);
+  pushNonBundledChannelConfigDescriptorDiagnostic({ ...base, normalized: params.normalized });
 }
 
 function matchesInstalledPluginRecord(params: {
@@ -710,7 +730,9 @@ export function loadPluginManifestRegistry(
         if (PLUGIN_ORIGIN_RANK[candidate.origin] < PLUGIN_ORIGIN_RANK[existing.candidate.origin]) {
           records[existing.recordIndex] = record;
           seenIds.set(manifest.id, { candidate, recordIndex: existing.recordIndex });
-          pushManifestCompatibilityDiagnostics({ record, diagnostics });
+          // Re-emit compatibility diagnostics for the replacing record; pushDiagnosticIfAbsent
+          // deduplicates so first-occurrence warnings are not doubled.
+          pushManifestCompatibilityDiagnostics({ record, diagnostics, normalized });
         }
         continue;
       }
@@ -735,7 +757,7 @@ export function loadPluginManifestRegistry(
       if (candidateWins) {
         records[existing.recordIndex] = record;
         seenIds.set(manifest.id, { candidate, recordIndex: existing.recordIndex });
-        pushManifestCompatibilityDiagnostics({ record, diagnostics });
+        pushManifestCompatibilityDiagnostics({ record, diagnostics, normalized });
       }
       if (
         isIntentionalInstalledBundledDuplicate({
@@ -763,7 +785,7 @@ export function loadPluginManifestRegistry(
 
     seenIds.set(manifest.id, { candidate, recordIndex: records.length });
     records.push(record);
-    pushManifestCompatibilityDiagnostics({ record, diagnostics });
+    pushManifestCompatibilityDiagnostics({ record, diagnostics, normalized });
   }
 
   const registry = { plugins: records, diagnostics };
