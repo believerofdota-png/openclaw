@@ -2,7 +2,7 @@ import type { OpenClawConfig } from "openclaw/plugin-sdk/config-types";
 import { describe, expect, test } from "vitest";
 import { resolveSlackRoutingContext } from "./prepare-routing.js";
 
-const buildDeps = (mode: any) => ({
+const buildDeps = (mode: "all" | "off" | "first" | "batched") => ({
   ctx: {
     cfg: { channels: { slack: { enabled: true, replyToMode: mode } } } as OpenClawConfig,
     teamId: "T1",
@@ -11,7 +11,7 @@ const buildDeps = (mode: any) => ({
   },
 });
 
-const buildAccount = (mode: any) =>
+const buildAccount = (mode: "all" | "off" | "first" | "batched") =>
   ({
     accountId: "default",
     config: { replyToMode: mode },
