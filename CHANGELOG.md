@@ -12,6 +12,7 @@ Docs: https://docs.openclaw.ai
 - Plugins/runtime: scope broad runtime preloads to the effective plugin ids derived from config, startup planning, configured channels, slots, and auto-enable rules instead of importing every discoverable plugin.
 
 ### Fixes
+- iOS/chat: inline image resize now caps the longest edge (not just width) to 1600 px, strips EXIF/GPS/TIFF metadata, and flattens alpha to white before upload. Fixes #68524. Thanks @devicemanager.
 
 - Control UI: allow deployments to configure grouped chat message max-width with a validated `gateway.controlUi.chatMessageMaxWidth` setting instead of patching bundled CSS after upgrades. Fixes #67935. Thanks @xiew4589-lang.
 - Control UI/Cron: ignore malformed persisted cron rows without valid payloads before they enter UI state and guard stale cron render paths, preventing blank Control UI sections after a bad cron snapshot. Fixes #55047 and #54439; supersedes #54550 and #54552.
