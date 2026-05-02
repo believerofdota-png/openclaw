@@ -68,6 +68,10 @@ import {
 } from "./host-hook-runtime.js";
 import { enqueuePluginNextTurnInjection } from "./host-hook-state.js";
 import {
+  schedulePluginSessionTurn,
+  unschedulePluginSessionTurnsByTag,
+} from "./host-hook-workflow.js";
+import {
   isPluginJsonValue,
   normalizePluginHostHookId,
   type PluginAgentEventSubscriptionRegistration,
@@ -123,6 +127,7 @@ import type {
   PluginToolMetadataRegistryRegistration,
   PluginTrustedToolPolicyRegistryRegistration,
 } from "./registry-types.js";
+import { getActivePluginRegistry } from "./runtime.js";
 import { withPluginRuntimePluginIdScope } from "./runtime/gateway-request-scope.js";
 import type { PluginRuntime } from "./runtime/types.js";
 import { defaultSlotIdForKey, hasKind } from "./slots.js";
@@ -2340,6 +2345,58 @@ export function createPluginRegistry(registryParams: PluginRegistryParams) {
                   namespace: params.namespace,
                 }),
               registerSessionSchedulerJob: (job) => registerSessionSchedulerJob(record, job),
+              scheduleSessionTurn: (schedule) => {
+                if (registryParams.activateGlobalSideEffects === false) {
+                  return Promise.resolve(undefined);
+                }
+                const scheduledDuringRegistration = !registry.plugins.some(
+                  (plugin) => plugin.id === record.id,
+                );
+                const shouldCommit = () => {
+                  const currentRecord = registry.plugins.find((plugin) => plugin.id === record.id);
+                  if (currentRecord) {
+                    const activeRegistry = getActivePluginRegistry();
+                    return (
+                      (scheduledDuringRegistration ||
+                        activeRegistry === null ||
+                        activeRegistry === registry) &&
+                      currentRecord.status === "loaded"
+                    );
+                  }
+                  return record.enabled && record.status === "loaded";
+                };
+                return schedulePluginSessionTurn({
+                  pluginId: record.id,
+                  pluginName: record.name,
+                  origin: record.origin,
+                  schedule,
+                  shouldCommit,
+                });
+              },
+              unscheduleSessionTurnsByTag: (request) => {
+                if (registryParams.activateGlobalSideEffects === false) {
+                  return Promise.resolve({ removed: 0, failed: 0 });
+                }
+                const calledDuringRegistration = !registry.plugins.some(
+                  (plugin) => plugin.id === record.id,
+                );
+                const currentRecord = registry.plugins.find((plugin) => plugin.id === record.id);
+                const activeRegistry = getActivePluginRegistry();
+                const pluginLoaded = currentRecord
+                  ? (calledDuringRegistration ||
+                      activeRegistry === null ||
+                      activeRegistry === registry) &&
+                    currentRecord.status === "loaded"
+                  : record.enabled && record.status === "loaded";
+                if (!pluginLoaded) {
+                  return Promise.resolve({ removed: 0, failed: 0 });
+                }
+                return unschedulePluginSessionTurnsByTag({
+                  pluginId: record.id,
+                  origin: record.origin,
+                  request,
+                });
+              },
               registerMemoryCapability: (capability) => {
                 if (!hasKind(record.kind, "memory")) {
                   throwRegistrationError("only memory plugins can register a memory capability");
