@@ -83,7 +83,8 @@ tmux -S "$SOCKET" send-keys -t "$SESSION":0.0 -- 'eval "$(op signin --account my
 tmux -S "$SOCKET" send-keys -t "$SESSION":0.0 -- "op whoami" Enter
 tmux -S "$SOCKET" send-keys -t "$SESSION":0.0 -- "op vault list" Enter
 tmux -S "$SOCKET" capture-pane -p -J -t "$SESSION":0.0 -S -200
-tmux -S "$SOCKET" kill-session -t "$SESSION"
+# Keep the session running so later `op read` / `op run` commands reuse the same authenticated shell.
+tmux -S "$SOCKET" attach -t "$SESSION"
 ```
 
 See the `tmux` skill for socket conventions; do not reuse old session names.
