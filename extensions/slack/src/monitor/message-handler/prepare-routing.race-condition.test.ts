@@ -2,12 +2,12 @@ import type { OpenClawConfig } from "openclaw/plugin-sdk/config-types";
 import { describe, expect, test } from "vitest";
 import { resolveSlackRoutingContext } from "./prepare-routing.js";
 
-const buildDeps = (mode: "all" | "off" | "first") => ({
+const buildDeps = (mode: any) => ({
   ctx: {
     cfg: { channels: { slack: { enabled: true, replyToMode: mode } } } as OpenClawConfig,
     teamId: "T1",
     threadInheritParent: false,
-    threadHistoryScope: "thread",
+    threadHistoryScope: "thread" as const,
   },
 });
 
@@ -33,11 +33,21 @@ const buildMessage = (params: {
 
 describe("Slack Routing Matrix (Race Condition Proof)", () => {
   test.each`
-    desc                       | mode     | isRoom   | isGroupDm | isDm     | expectedDistinct
-    ${"Public Channel (Room)"} | ${"all"} | ${true}  | ${false}  | ${false} | ${true}
-    ${"Public Channel (Off)"}  | ${"off"} | ${true}  | ${false}  | ${false} | ${false}
-    ${"Group DM (MPIM)"}       | ${"all"} | ${false} | ${true}   | ${false} | ${false}
-    ${"Direct Message (DM)"}   | ${"all"} | ${false} | ${false}  | ${true}  | ${false}
+    desc                   | mode         | isRoom   | isGroupDm | isDm     | expectedDistinct
+    ${"DM - all"}          | ${"all"}     | ${false} | ${false}  | ${true}  | ${false}
+    ${"DM - first"}        | ${"first"}   | ${false} | ${false}  | ${true}  | ${false}
+    ${"DM - off"}          | ${"off"}     | ${false} | ${false}  | ${true}  | ${false}
+    ${"DM - batched"}      | ${"batched"} | ${false} | ${false}  | ${true}  | ${false}
+    ${"GroupDM - all"}     | ${"all"}     | ${false} | ${true}   | ${false} | ${false}
+    ${"GroupDM - first"}   | ${"first"}   | ${false} | ${true}   | ${false} | ${false}
+    ${"GroupDM - off"}     | ${"off"}     | ${false} | ${true}   | ${false} | ${false}
+    ${"GroupDM - batched"} | ${"batched"} | ${false} | ${true}   | ${false} | ${false}
+    ${"Room - all"}        | ${"all"}     | ${true}  | ${false}  | ${false} | ${true}
+    ${"Room - first"}      | ${"first"}   | ${true}  | ${false}  | ${false} | ${false}
+    ${"Room - off"}        | ${"off"}     | ${true}  | ${false}  | ${false} | ${false}
+    ${"Room - batched"}    | ${"batched"} | ${true}  | ${false}  | ${false} | ${false}
+    ${"Fallback - all"}    | ${"all"}     | ${false} | ${false}  | ${false} | ${true}
+    ${"Fallback - off"}    | ${"off"}     | ${false} | ${false}  | ${false} | ${false}
   `("$desc ($mode)", ({ mode, isRoom, isGroupDm, isDm, expectedDistinct }) => {
     const { ctx } = buildDeps(mode);
     const account = buildAccount(mode);
@@ -64,6 +74,7 @@ describe("Slack Routing Matrix (Race Condition Proof)", () => {
     if (expectedDistinct) {
       expect(r1.sessionKey).not.toBe(r2.sessionKey);
       expect(r1.sessionKey).toContain(`:thread:${ts1}`);
+      expect(r2.sessionKey).toContain(`:thread:${ts2}`);
     } else {
       expect(r1.sessionKey).toBe(r2.sessionKey);
     }
@@ -107,7 +118,6 @@ describe("Slack Routing Matrix (Race Condition Proof)", () => {
     const root = resolveSlackRoutingContext({
       ...params,
       message: buildMessage({ ts: rootTs }),
-      seedTopLevelRoomThread: true,
     });
     const reply = resolveSlackRoutingContext({
       ...params,
