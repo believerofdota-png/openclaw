@@ -478,7 +478,9 @@ export function computeContextAwareReserveTokensFloor(contextWindow: number | un
 }
 
 function buildContextOverflowResetHint(contextWindow: number | undefined): string {
-  const reserveFloor = computeContextAwareReserveTokensFloor(contextWindow);
+  // Use DEFAULT_CONTEXT_TOKENS (200k) as fallback when contextWindow is undefined
+  const effectiveContextWindow = contextWindow ?? 200_000;
+  const reserveFloor = computeContextAwareReserveTokensFloor(effectiveContextWindow);
   return (
     "\n\nTo prevent this, increase your compaction buffer by setting " +
     `\`agents.defaults.compaction.reserveTokensFloor\` to ${reserveFloor} or higher in your config.`
