@@ -4,6 +4,10 @@ Docs: https://docs.openclaw.ai
 
 ## Unreleased
 
+### Fixes
+
+- Providers/Kimi: switch the bundled Kimi Coding provider to the OpenAI-compatible `/chat/completions` endpoint (`https://api.kimi.com/coding/v1`) so image attachments (`image_url` base64) are accepted instead of returning 403 Forbidden. Fixes #75959. Thanks @hpfan.
+
 ### Changes
 
 - Plugins/CLI: include package dependency install state in `openclaw plugins list --json` so scripts can spot missing plugin dependencies without runtime-loading plugins.
