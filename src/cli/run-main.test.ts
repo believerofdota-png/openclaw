@@ -99,6 +99,7 @@ describe("shouldEnsureCliPath", () => {
     expect(shouldEnsureCliPath(["node", "openclaw", "sessions", "--json"])).toBe(false);
     expect(shouldEnsureCliPath(["node", "openclaw", "config", "get", "update"])).toBe(false);
     expect(shouldEnsureCliPath(["node", "openclaw", "models", "status", "--json"])).toBe(false);
+    expect(shouldEnsureCliPath(["node", "openclaw", "tools", "effective"])).toBe(false);
   });
 
   it("keeps path bootstrap for mutating or unknown commands", () => {
@@ -210,6 +211,15 @@ describe("resolveMissingPluginCommandMessage", () => {
         },
       }),
     ).toBeNull();
+  });
+
+  it("does not classify reserved non-plugin command roots as plugin allowlist misses", () => {
+    const message = resolveMissingPluginCommandMessage("tool", {
+      plugins: {
+        allow: ["browser"],
+      },
+    });
+    expect(message).toBeNull();
   });
 
   it("explains that dreaming is a runtime slash command, not a CLI command", () => {

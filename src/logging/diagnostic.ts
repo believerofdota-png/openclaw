@@ -9,11 +9,20 @@ import {
 } from "../infra/diagnostic-events.js";
 import { emitDiagnosticMemorySample, resetDiagnosticMemoryForTest } from "./diagnostic-memory.js";
 import {
+  getDiagnosticSessionActivitySnapshot,
+  resetDiagnosticRunActivityForTest,
+  type DiagnosticSessionActivitySnapshot,
+} from "./diagnostic-run-activity.js";
+import {
   diagnosticLogger as diag,
   getLastDiagnosticActivityAt,
   markDiagnosticActivity as markActivity,
   resetDiagnosticActivityForTest,
 } from "./diagnostic-runtime.js";
+import {
+  classifySessionAttention,
+  type SessionAttentionClassification,
+} from "./diagnostic-session-attention.js";
 import {
   diagnosticSessionStates,
   getDiagnosticSessionState,
@@ -69,6 +78,18 @@ type DiagnosticWorkSnapshot = {
   queuedCount: number;
 };
 
+type StuckSessionRecoveryParams = SessionRef & {
+  ageMs: number;
+  queueDepth: number;
+  reason?: "stuck-timeout";
+};
+type StuckSessionAbortParams = StuckSessionRecoveryParams & {
+  reason: "stuck-timeout";
+};
+type RecoverStuckSession = (
+  params: StuckSessionRecoveryParams,
+) => boolean | void | Promise<boolean | void>;
+
 type DiagnosticLivenessSample = {
   reasons: DiagnosticLivenessWarningReason[];
   intervalMs: number;
@@ -86,29 +107,18 @@ type SampleDiagnosticLiveness = (
   work: DiagnosticWorkSnapshot,
 ) => DiagnosticLivenessSample | null;
 
-type StuckSessionRecoveryParams = SessionRef & {
-  ageMs: number;
-  queueDepth: number;
-  reason?: "stuck-timeout";
-};
-type StuckSessionAbortParams = StuckSessionRecoveryParams & {
-  reason: "stuck-timeout";
-};
-type StuckSessionRecovery = (
-  params: StuckSessionRecoveryParams,
-) => boolean | void | Promise<boolean | void>;
-
 type StartDiagnosticHeartbeatOptions = {
   getConfig?: () => OpenClawConfig;
   emitMemorySample?: EmitDiagnosticMemorySample;
   sampleLiveness?: SampleDiagnosticLiveness;
-  recoverStuckSession?: StuckSessionRecovery;
+  recoverStuckSession?: RecoverStuckSession;
 };
 
 let diagnosticLivenessMonitor: EventLoopDelayMonitor | null = null;
 let lastDiagnosticLivenessWallAt = 0;
 let lastDiagnosticLivenessCpuUsage: CpuUsage | null = null;
 let lastDiagnosticLivenessEventLoopUtilization: EventLoopUtilization | null = null;
+let lastDiagnosticLivenessEventAt = 0;
 let lastDiagnosticLivenessWarnAt = 0;
 
 function loadCommandPollBackoffRuntime() {
@@ -176,6 +186,7 @@ function startDiagnosticLivenessSampler(): void {
   lastDiagnosticLivenessWallAt = Date.now();
   lastDiagnosticLivenessCpuUsage = process.cpuUsage();
   lastDiagnosticLivenessEventLoopUtilization = performance.eventLoopUtilization();
+  lastDiagnosticLivenessEventAt = 0;
   lastDiagnosticLivenessWarnAt = 0;
 
   if (diagnosticLivenessMonitor) {
@@ -199,6 +210,7 @@ function stopDiagnosticLivenessSampler(): void {
   lastDiagnosticLivenessWallAt = 0;
   lastDiagnosticLivenessCpuUsage = null;
   lastDiagnosticLivenessEventLoopUtilization = null;
+  lastDiagnosticLivenessEventAt = 0;
   lastDiagnosticLivenessWarnAt = 0;
 }
 
@@ -263,7 +275,21 @@ function sampleDiagnosticLiveness(now: number): DiagnosticLivenessSample | null 
   };
 }
 
-function shouldEmitDiagnosticLivenessWarning(now: number): boolean {
+function shouldEmitDiagnosticLivenessEvent(now: number): boolean {
+  if (
+    lastDiagnosticLivenessEventAt > 0 &&
+    now - lastDiagnosticLivenessEventAt < DEFAULT_LIVENESS_WARN_COOLDOWN_MS
+  ) {
+    return false;
+  }
+  lastDiagnosticLivenessEventAt = now;
+  return true;
+}
+
+function shouldEmitDiagnosticLivenessWarning(now: number, work: DiagnosticWorkSnapshot): boolean {
+  if (!hasOpenDiagnosticWork(work)) {
+    return false;
+  }
   if (
     lastDiagnosticLivenessWarnAt > 0 &&
     now - lastDiagnosticLivenessWarnAt < DEFAULT_LIVENESS_WARN_COOLDOWN_MS
@@ -278,19 +304,22 @@ function emitDiagnosticLivenessWarning(
   sample: DiagnosticLivenessSample,
   work: DiagnosticWorkSnapshot,
 ): void {
-  diag.warn(
-    `liveness warning: reasons=${sample.reasons.join(",")} interval=${Math.round(
-      sample.intervalMs / 1000,
-    )}s eventLoopDelayP99Ms=${formatOptionalDiagnosticMetric(
-      sample.eventLoopDelayP99Ms,
-    )} eventLoopDelayMaxMs=${formatOptionalDiagnosticMetric(
-      sample.eventLoopDelayMaxMs,
-    )} eventLoopUtilization=${formatOptionalDiagnosticMetric(
-      sample.eventLoopUtilization,
-    )} cpuCoreRatio=${formatOptionalDiagnosticMetric(sample.cpuCoreRatio)} active=${
-      work.activeCount
-    } waiting=${work.waitingCount} queued=${work.queuedCount}`,
-  );
+  const message = `liveness warning: reasons=${sample.reasons.join(",")} interval=${Math.round(
+    sample.intervalMs / 1000,
+  )}s eventLoopDelayP99Ms=${formatOptionalDiagnosticMetric(
+    sample.eventLoopDelayP99Ms,
+  )} eventLoopDelayMaxMs=${formatOptionalDiagnosticMetric(
+    sample.eventLoopDelayMaxMs,
+  )} eventLoopUtilization=${formatOptionalDiagnosticMetric(
+    sample.eventLoopUtilization,
+  )} cpuCoreRatio=${formatOptionalDiagnosticMetric(sample.cpuCoreRatio)} active=${
+    work.activeCount
+  } waiting=${work.waitingCount} queued=${work.queuedCount}`;
+  if (hasOpenDiagnosticWork(work)) {
+    diag.warn(message);
+  } else {
+    diag.debug(message);
+  }
   emitDiagnosticEvent({
     type: "diagnostic.liveness.warning",
     reasons: sample.reasons,
@@ -447,6 +476,7 @@ export function logMessageQueued(params: {
   const state = getDiagnosticSessionState(params);
   state.queueDepth += 1;
   state.lastActivity = Date.now();
+  state.lastStuckWarnAgeMs = undefined;
   if (diag.isEnabled("debug")) {
     diag.debug(
       `message queued: sessionId=${state.sessionId ?? "unknown"} sessionKey=${
@@ -525,7 +555,7 @@ export function logSessionStateChange(
   const prevState = state.state;
   state.state = params.state;
   state.lastActivity = Date.now();
-  state.stuckLoggedAt = undefined;
+  state.lastStuckWarnAgeMs = undefined;
   state.stuckAbortRequestedAt = undefined;
   if (params.state === "idle") {
     state.queueDepth = Math.max(0, state.queueDepth - 1);
@@ -551,25 +581,116 @@ export function logSessionStateChange(
   markActivity();
 }
 
-export function logSessionStuck(params: SessionRef & { state: SessionStateValue; ageMs: number }) {
+export function markDiagnosticSessionProgress(params: SessionRef) {
   if (!areDiagnosticsEnabledForProcess()) {
     return;
   }
   const state = getDiagnosticSessionState(params);
-  diag.warn(
-    `stuck session: sessionId=${state.sessionId ?? "unknown"} sessionKey=${
-      state.sessionKey ?? "unknown"
-    } state=${params.state} age=${Math.round(params.ageMs / 1000)}s queueDepth=${state.queueDepth}`,
+  state.lastActivity = Date.now();
+  state.lastStuckWarnAgeMs = undefined;
+  state.stuckAbortRequestedAt = undefined;
+  markActivity();
+}
+
+function sessionAttentionFields(params: {
+  classification: SessionAttentionClassification;
+  activity: DiagnosticSessionActivitySnapshot;
+}) {
+  return {
+    ...(params.classification.activeWorkKind
+      ? { activeWorkKind: params.classification.activeWorkKind }
+      : {}),
+    ...(params.activity.lastProgressAgeMs !== undefined
+      ? { lastProgressAgeMs: params.activity.lastProgressAgeMs }
+      : {}),
+    ...(params.activity.lastProgressReason
+      ? { lastProgressReason: params.activity.lastProgressReason }
+      : {}),
+    ...(params.activity.activeToolName ? { activeToolName: params.activity.activeToolName } : {}),
+    ...(params.activity.activeToolCallId
+      ? { activeToolCallId: params.activity.activeToolCallId }
+      : {}),
+    ...(params.activity.activeToolAgeMs !== undefined
+      ? { activeToolAgeMs: params.activity.activeToolAgeMs }
+      : {}),
+  };
+}
+
+export function logSessionAttention(
+  params: SessionRef & {
+    state: SessionStateValue;
+    ageMs: number;
+    thresholdMs: number;
+  },
+): SessionAttentionClassification | undefined {
+  if (!areDiagnosticsEnabledForProcess()) {
+    return undefined;
+  }
+  const state = getDiagnosticSessionState(params);
+  const activity = getDiagnosticSessionActivitySnapshot(
+    { sessionId: state.sessionId, sessionKey: state.sessionKey },
+    Date.now(),
   );
-  emitDiagnosticEvent({
-    type: "session.stuck",
+  const classification = classifySessionAttention({
+    queueDepth: state.queueDepth,
+    activity,
+    staleMs: params.thresholdMs,
+  });
+  if (classification.eventType === "session.stuck") {
+    const nextWarnAgeMs =
+      state.lastStuckWarnAgeMs === undefined
+        ? params.thresholdMs
+        : Math.max(state.lastStuckWarnAgeMs + params.thresholdMs, state.lastStuckWarnAgeMs * 2);
+    if (params.ageMs < nextWarnAgeMs) {
+      return undefined;
+    }
+    state.lastStuckWarnAgeMs = params.ageMs;
+  }
+  const label =
+    classification.eventType === "session.stuck"
+      ? "stuck session"
+      : classification.eventType === "session.stalled"
+        ? "stalled session"
+        : "long-running session";
+  diag.warn(
+    `${label}: sessionId=${state.sessionId ?? "unknown"} sessionKey=${
+      state.sessionKey ?? "unknown"
+    } state=${params.state} age=${Math.round(params.ageMs / 1000)}s queueDepth=${
+      state.queueDepth
+    } reason=${classification.reason} classification=${classification.classification}${
+      classification.activeWorkKind ? ` activeWorkKind=${classification.activeWorkKind}` : ""
+    } recovery=${classification.recoveryEligible ? "checking" : "none"}`,
+  );
+  const baseEvent = {
     sessionId: state.sessionId,
     sessionKey: state.sessionKey,
     state: params.state,
     ageMs: params.ageMs,
     queueDepth: state.queueDepth,
-  });
+    reason: classification.reason,
+    ...sessionAttentionFields({ classification, activity }),
+  };
+  if (classification.eventType === "session.long_running") {
+    emitDiagnosticEvent({
+      type: "session.long_running",
+      ...baseEvent,
+      classification: "long_running",
+    });
+  } else if (classification.eventType === "session.stalled") {
+    emitDiagnosticEvent({
+      type: "session.stalled",
+      ...baseEvent,
+      classification: classification.classification,
+    });
+  } else {
+    emitDiagnosticEvent({
+      type: "session.stuck",
+      ...baseEvent,
+      classification: "stale_session_state",
+    });
+  }
   markActivity();
+  return classification;
 }
 
 export function logRunAttempt(params: SessionRef & { runId: string; attempt: number }) {
@@ -677,10 +798,13 @@ export function startDiagnosticHeartbeat(
     pruneDiagnosticSessionStates(now, true);
     const work = getDiagnosticWorkSnapshot();
     const livenessSample = (opts?.sampleLiveness ?? sampleDiagnosticLiveness)(now, work);
+    const shouldEmitLivenessEvent =
+      livenessSample !== null && shouldEmitDiagnosticLivenessEvent(now);
     const shouldEmitLivenessWarning =
-      livenessSample !== null && shouldEmitDiagnosticLivenessWarning(now);
+      livenessSample !== null && shouldEmitDiagnosticLivenessWarning(now, work);
+    const shouldEmitLivenessReport = shouldEmitLivenessEvent || shouldEmitLivenessWarning;
     const shouldRecordMemorySample =
-      shouldEmitLivenessWarning || hasRecentDiagnosticActivity(now) || hasOpenDiagnosticWork(work);
+      shouldEmitLivenessReport || hasRecentDiagnosticActivity(now) || hasOpenDiagnosticWork(work);
     (opts?.emitMemorySample ?? emitDiagnosticMemorySample)({
       emitSample: shouldRecordMemorySample,
     });
@@ -689,7 +813,7 @@ export function startDiagnosticHeartbeat(
       return;
     }
 
-    if (shouldEmitLivenessWarning && livenessSample) {
+    if (shouldEmitLivenessReport && livenessSample) {
       emitDiagnosticLivenessWarning(livenessSample, work);
     }
 
@@ -720,28 +844,38 @@ export function startDiagnosticHeartbeat(
 
     for (const [, state] of diagnosticSessionStates) {
       const ageMs = now - state.lastActivity;
-      if (state.state === "processing" && ageMs > stuckSessionWarnMs && !state.stuckLoggedAt) {
-        state.stuckLoggedAt = now;
-        logSessionStuck({
+      if (state.state === "processing" && ageMs > stuckSessionWarnMs) {
+        const classification = logSessionAttention({
           sessionId: state.sessionId,
           sessionKey: state.sessionKey,
           state: state.state,
           ageMs,
+          thresholdMs: stuckSessionWarnMs,
         });
-        void Promise.resolve(
-          (opts?.recoverStuckSession ?? recoverStuckSession)({
-            sessionId: state.sessionId,
-            sessionKey: state.sessionKey,
-            ageMs,
-            queueDepth: state.queueDepth,
-          }),
-        ).catch((err) => {
-          diag.warn(
-            `stuck session recovery failed: sessionId=${state.sessionId ?? "unknown"} sessionKey=${
-              state.sessionKey ?? "unknown"
-            } err=${String(err)}`,
-          );
-        });
+        if (classification?.recoveryEligible) {
+          try {
+            void Promise.resolve(
+              (opts?.recoverStuckSession ?? recoverStuckSession)({
+                sessionId: state.sessionId,
+                sessionKey: state.sessionKey,
+                ageMs,
+                queueDepth: state.queueDepth,
+              }),
+            ).catch((err) => {
+              diag.warn(
+                `stuck session recovery failed: sessionId=${
+                  state.sessionId ?? "unknown"
+                } sessionKey=${state.sessionKey ?? "unknown"} err=${String(err)}`,
+              );
+            });
+          } catch (err) {
+            diag.warn(
+              `stuck session recovery failed: sessionId=${
+                state.sessionId ?? "unknown"
+              } sessionKey=${state.sessionKey ?? "unknown"} err=${String(err)}`,
+            );
+          }
+        }
       }
       if (
         state.state === "processing" &&
@@ -758,34 +892,39 @@ export function startDiagnosticHeartbeat(
           queueDepth: state.queueDepth,
           reason: "stuck-timeout",
         };
-        void Promise.resolve((opts?.recoverStuckSession ?? recoverStuckSession)(recoveryParams))
-          .then((recovered) => {
-            logSessionAbortRequested({ ...recoveryParams, recovered: recovered === true });
-            const latestState = getDiagnosticSessionState(recoveryParams);
-            if (
-              latestState !== state ||
-              latestState.state !== "processing" ||
-              latestState.stuckAbortRequestedAt !== abortRequestedAt
-            ) {
-              return;
-            }
-            latestState.state = "idle";
-            latestState.queueDepth = 0;
-            latestState.lastActivity = Date.now();
-            latestState.stuckLoggedAt = undefined;
+        const handleAbortFailure = (err: unknown) => {
+          const latestState = getDiagnosticSessionState(recoveryParams);
+          if (latestState === state && latestState.stuckAbortRequestedAt === abortRequestedAt) {
             latestState.stuckAbortRequestedAt = undefined;
-          })
-          .catch((err) => {
-            const latestState = getDiagnosticSessionState(recoveryParams);
-            if (latestState === state && latestState.stuckAbortRequestedAt === abortRequestedAt) {
+          }
+          diag.error(
+            `stuck session recovery failed: sessionId=${
+              state.sessionId ?? "unknown"
+            } sessionKey=${state.sessionKey ?? "unknown"} err=${String(err)}`,
+          );
+        };
+        try {
+          void Promise.resolve((opts?.recoverStuckSession ?? recoverStuckSession)(recoveryParams))
+            .then((recovered) => {
+              logSessionAbortRequested({ ...recoveryParams, recovered: recovered === true });
+              const latestState = getDiagnosticSessionState(recoveryParams);
+              if (
+                latestState !== state ||
+                latestState.state !== "processing" ||
+                latestState.stuckAbortRequestedAt !== abortRequestedAt
+              ) {
+                return;
+              }
+              latestState.state = "idle";
+              latestState.queueDepth = 0;
+              latestState.lastActivity = Date.now();
+              latestState.lastStuckWarnAgeMs = undefined;
               latestState.stuckAbortRequestedAt = undefined;
-            }
-            diag.error(
-              `stuck session recovery failed: sessionId=${state.sessionId ?? "unknown"} sessionKey=${
-                state.sessionKey ?? "unknown"
-              } err=${String(err)}`,
-            );
-          });
+            })
+            .catch(handleAbortFailure);
+        } catch (err) {
+          handleAbortFailure(err);
+        }
       }
     }
   }, 30_000);
@@ -809,6 +948,7 @@ export function getDiagnosticSessionStateCountForTest(): number {
 export function resetDiagnosticStateForTest(): void {
   resetDiagnosticSessionStateForTest();
   resetDiagnosticActivityForTest();
+  resetDiagnosticRunActivityForTest();
   webhookStats.received = 0;
   webhookStats.processed = 0;
   webhookStats.errors = 0;

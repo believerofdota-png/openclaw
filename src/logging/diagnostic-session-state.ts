@@ -4,9 +4,9 @@ export type SessionState = {
   sessionId?: string;
   sessionKey?: string;
   lastActivity: number;
+  lastStuckWarnAgeMs?: number;
   state: SessionStateValue;
   queueDepth: number;
-  stuckLoggedAt?: number;
   stuckAbortRequestedAt?: number;
   toolCallHistory?: ToolCallRecord[];
   toolLoopWarningBuckets?: Map<string, number>;

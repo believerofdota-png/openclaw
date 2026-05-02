@@ -4,6 +4,7 @@ import { formatErrorMessage } from "../../infra/errors.js";
 import { acquireGatewayLock } from "../../infra/gateway-lock.js";
 import { createSubsystemLogger } from "../../logging/subsystem.js";
 import type { RuntimeEnv } from "../../runtime.js";
+import { createLazyImportLoader } from "../../shared/lazy-promise.js";
 
 const gatewayLog = createSubsystemLogger("gateway");
 const LAUNCHD_SUPERVISED_RESTART_EXIT_DELAY_MS = 1500;
@@ -15,48 +16,13 @@ const UPDATE_RESPAWN_HEALTH_POLL_MS = 200;
 type GatewayRunSignalAction = "stop" | "restart";
 type RestartDrainTimeoutMs = number | undefined;
 
-type EmbeddedRunsModule = typeof import("../../agents/pi-embedded-runner/runs.js");
-type RuntimeConfigModule = typeof import("../../config/config.js");
-type ProcessRespawnModule = typeof import("../../infra/process-respawn.js");
-type RestartSentinelModule = typeof import("../../infra/restart-sentinel.js");
-type RestartModule = typeof import("../../infra/restart.js");
-type SupervisorMarkersModule = typeof import("../../infra/supervisor-markers.js");
-type DiagnosticStabilityBundleModule =
-  typeof import("../../logging/diagnostic-stability-bundle.js");
-type BundledRuntimeDepsActivityModule =
-  typeof import("../../plugins/bundled-runtime-deps-activity.js");
-type CommandQueueModule = typeof import("../../process/command-queue.js");
-type RuntimeInternalModule = typeof import("../../tasks/runtime-internal.js");
+type GatewayLifecycleRuntimeModule = typeof import("./lifecycle.runtime.js");
 
-let embeddedRunsModule: Promise<EmbeddedRunsModule> | undefined;
-let runtimeConfigModule: Promise<RuntimeConfigModule> | undefined;
-let processRespawnModule: Promise<ProcessRespawnModule> | undefined;
-let restartSentinelModule: Promise<RestartSentinelModule> | undefined;
-let restartModule: Promise<RestartModule> | undefined;
-let supervisorMarkersModule: Promise<SupervisorMarkersModule> | undefined;
-let diagnosticStabilityBundleModule: Promise<DiagnosticStabilityBundleModule> | undefined;
-let bundledRuntimeDepsActivityModule: Promise<BundledRuntimeDepsActivityModule> | undefined;
-let commandQueueModule: Promise<CommandQueueModule> | undefined;
-let runtimeInternalModule: Promise<RuntimeInternalModule> | undefined;
+const gatewayLifecycleRuntimeLoader = createLazyImportLoader<GatewayLifecycleRuntimeModule>(
+  () => import("./lifecycle.runtime.js"),
+);
 
-const loadEmbeddedRunsModule = () =>
-  (embeddedRunsModule ??= import("../../agents/pi-embedded-runner/runs.js"));
-const loadRuntimeConfigModule = () => (runtimeConfigModule ??= import("../../config/config.js"));
-const loadProcessRespawnModule = () =>
-  (processRespawnModule ??= import("../../infra/process-respawn.js"));
-const loadRestartSentinelModule = () =>
-  (restartSentinelModule ??= import("../../infra/restart-sentinel.js"));
-const loadRestartModule = () => (restartModule ??= import("../../infra/restart.js"));
-const loadSupervisorMarkersModule = () =>
-  (supervisorMarkersModule ??= import("../../infra/supervisor-markers.js"));
-const loadDiagnosticStabilityBundleModule = () =>
-  (diagnosticStabilityBundleModule ??= import("../../logging/diagnostic-stability-bundle.js"));
-const loadBundledRuntimeDepsActivityModule = () =>
-  (bundledRuntimeDepsActivityModule ??= import("../../plugins/bundled-runtime-deps-activity.js"));
-const loadCommandQueueModule = () =>
-  (commandQueueModule ??= import("../../process/command-queue.js"));
-const loadRuntimeInternalModule = () =>
-  (runtimeInternalModule ??= import("../../tasks/runtime-internal.js"));
+const loadGatewayLifecycleRuntimeModule = () => gatewayLifecycleRuntimeLoader.load();
 
 function createRestartIterationHook(onRestart: () => Promise<void> | void): () => Promise<boolean> {
   let isFirstIteration = true;
@@ -137,7 +103,7 @@ export async function runGatewayLoop(params: {
   };
   const writeStabilityBundle = async (reason: string, error?: unknown) => {
     const { writeDiagnosticStabilityBundleForFailureSync } =
-      await loadDiagnosticStabilityBundleModule();
+      await loadGatewayLifecycleRuntimeModule();
     const result = writeDiagnosticStabilityBundleForFailureSync(reason, error);
     if ("message" in result) {
       gatewayLog.warn(result.message);
@@ -165,10 +131,12 @@ export async function runGatewayLoop(params: {
   const handleRestartAfterServerClose = async (restartReason?: string) => {
     const hadLock = await releaseLockIfHeld();
     const isUpdateRestart = restartReason === "update.run";
-    const { respawnGatewayProcessForUpdate, restartGatewayProcessWithFreshPid } =
-      await loadProcessRespawnModule();
-    const { detectRespawnSupervisor } = await loadSupervisorMarkersModule();
-    const { markUpdateRestartSentinelFailure } = await loadRestartSentinelModule();
+    const {
+      detectRespawnSupervisor,
+      markUpdateRestartSentinelFailure,
+      respawnGatewayProcessForUpdate,
+      restartGatewayProcessWithFreshPid,
+    } = await loadGatewayLifecycleRuntimeModule();
 
     if (isUpdateRestart) {
       const respawn = respawnGatewayProcessForUpdate();
@@ -279,10 +247,8 @@ export async function runGatewayLoop(params: {
   const SHUTDOWN_TIMEOUT_MS = SUPERVISOR_STOP_TIMEOUT_MS - 5_000;
   const resolveRestartDrainTimeoutMs = async (): Promise<RestartDrainTimeoutMs> => {
     try {
-      const [{ getRuntimeConfig }, { resolveGatewayRestartDeferralTimeoutMs }] = await Promise.all([
-        loadRuntimeConfigModule(),
-        loadRestartModule(),
-      ]);
+      const { getRuntimeConfig, resolveGatewayRestartDeferralTimeoutMs } =
+        await loadGatewayLifecycleRuntimeModule();
       const timeoutMs = getRuntimeConfig().gateway?.reload?.deferralTimeoutMs;
       return resolveGatewayRestartDeferralTimeoutMs(timeoutMs);
     } catch {
@@ -351,19 +317,18 @@ export async function runGatewayLoop(params: {
         // On restart, wait for in-flight agent turns to finish before
         // tearing down the server so buffered messages are delivered.
         if (isRestart) {
-          const [
-            { abortEmbeddedPiRun, getActiveEmbeddedRunCount, waitForActiveEmbeddedRuns },
-            { getActiveBundledRuntimeDepsInstallCount, waitForBundledRuntimeDepsInstallIdle },
-            { getActiveTaskCount, markGatewayDraining, waitForActiveTasks },
-          ] = await Promise.all([
-            loadEmbeddedRunsModule(),
-            loadBundledRuntimeDepsActivityModule(),
-            loadCommandQueueModule(),
-          ]);
+          const {
+            abortEmbeddedPiRun,
+            getActiveEmbeddedRunCount,
+            getActiveTaskCount,
+            markGatewayDraining,
+            waitForActiveEmbeddedRuns,
+            waitForActiveTasks,
+          } = await loadGatewayLifecycleRuntimeModule();
           const createStillPendingDrainLogger = () =>
             setInterval(() => {
               gatewayLog.warn(
-                `still draining ${getActiveTaskCount()} active task(s), ${getActiveEmbeddedRunCount()} active embedded run(s), and ${getActiveBundledRuntimeDepsInstallCount()} runtime deps install(s) before restart`,
+                `still draining ${getActiveTaskCount()} active task(s) and ${getActiveEmbeddedRunCount()} active embedded run(s) before restart`,
               );
             }, RESTART_DRAIN_STILL_PENDING_WARN_MS);
 
@@ -372,7 +337,6 @@ export async function runGatewayLoop(params: {
           markGatewayDraining();
           const activeTasks = getActiveTaskCount();
           const activeRuns = getActiveEmbeddedRunCount();
-          const activeRuntimeDepsInstalls = getActiveBundledRuntimeDepsInstallCount();
 
           // Best-effort abort for compacting runs so long compaction operations
           // don't hold session write locks across restart boundaries.
@@ -380,23 +344,20 @@ export async function runGatewayLoop(params: {
             abortEmbeddedPiRun(undefined, { mode: "compacting" });
           }
 
-          if (activeTasks > 0 || activeRuns > 0 || activeRuntimeDepsInstalls > 0) {
+          if (activeTasks > 0 || activeRuns > 0) {
             gatewayLog.info(
-              `draining ${activeTasks} active task(s), ${activeRuns} active embedded run(s), and ${activeRuntimeDepsInstalls} runtime deps install(s) before restart ${formatRestartDrainBudget()}`,
+              `draining ${activeTasks} active task(s) and ${activeRuns} active embedded run(s) before restart ${formatRestartDrainBudget()}`,
             );
             const stillPendingDrainLogger = createStillPendingDrainLogger();
-            const [tasksDrain, runsDrain, runtimeDepsDrain] = await Promise.all([
+            const [tasksDrain, runsDrain] = await Promise.all([
               activeTasks > 0
                 ? waitForActiveTasks(restartDrainTimeoutMs)
                 : Promise.resolve({ drained: true }),
               activeRuns > 0
                 ? waitForActiveEmbeddedRuns(restartDrainTimeoutMs)
                 : Promise.resolve({ drained: true }),
-              activeRuntimeDepsInstalls > 0
-                ? waitForBundledRuntimeDepsInstallIdle(restartDrainTimeoutMs)
-                : Promise.resolve({ drained: true }),
             ]).finally(() => clearInterval(stillPendingDrainLogger));
-            if (tasksDrain.drained && runsDrain.drained && runtimeDepsDrain.drained) {
+            if (tasksDrain.drained && runsDrain.drained) {
               gatewayLog.info("all active work drained");
             } else {
               gatewayLog.warn("drain timeout reached; proceeding with restart");
@@ -429,7 +390,7 @@ export async function runGatewayLoop(params: {
   const onSigterm = () => {
     gatewayLog.info("signal SIGTERM received");
     void (async () => {
-      const { consumeGatewayRestartIntentSync } = await loadRestartModule();
+      const { consumeGatewayRestartIntentSync } = await loadGatewayLifecycleRuntimeModule();
       request(consumeGatewayRestartIntentSync() ? "restart" : "stop", "SIGTERM");
     })();
   };
@@ -446,7 +407,7 @@ export async function runGatewayLoop(params: {
         markGatewaySigusr1RestartHandled,
         peekGatewaySigusr1RestartReason,
         scheduleGatewaySigusr1Restart,
-      } = await loadRestartModule();
+      } = await loadGatewayLifecycleRuntimeModule();
       const authorized = consumeGatewaySigusr1RestartAuthorization();
       if (!authorized) {
         if (!isGatewaySigusr1RestartExternallyAllowed()) {
@@ -482,15 +443,11 @@ export async function runGatewayLoop(params: {
       // new work from draining. The same boundary also discards stale restart
       // deferral timers and reloads the task registry from durable state so
       // cancelled/completed work is not kept alive by old in-memory maps.
-      const [
-        { resetAllLanes },
-        { resetGatewayRestartStateForInProcessRestart },
-        { reloadTaskRegistryFromStore },
-      ] = await Promise.all([
-        loadCommandQueueModule(),
-        loadRestartModule(),
-        loadRuntimeInternalModule(),
-      ]);
+      const {
+        reloadTaskRegistryFromStore,
+        resetAllLanes,
+        resetGatewayRestartStateForInProcessRestart,
+      } = await loadGatewayLifecycleRuntimeModule();
       resetAllLanes();
       resetGatewayRestartStateForInProcessRestart();
       reloadTaskRegistryFromStore();
