@@ -282,13 +282,25 @@ function resolveExactConfiguredProviderRef(params: {
     return null;
   }
   const [configuredProvider, providerConfig] = exactConfigured;
+  const rawProviderKey = normalizeLowercaseStringOrEmpty(configuredProvider);
   const normalizedConfiguredProvider = normalizeProviderId(configuredProvider);
   const apiOwner =
     typeof providerConfig?.api === "string" ? normalizeProviderId(providerConfig.api) : "";
-  if (!apiOwner || apiOwner === normalizedConfiguredProvider) {
-    return null;
+  // Only preserve the raw key when the entry has custom transport (api or baseUrl).
+  // Built-in compatibility aliases such as "modelstudio" → "qwen" or "kimi-code" → "kimi"
+  // have no custom transport and must stay on the normalized built-in path so that
+  // legacy refs continue to resolve via parseModelRef without breaking.
+  const hasCustomTransport = Boolean(
+    (typeof providerConfig?.api === "string" && providerConfig.api.trim()) ||
+    (typeof providerConfig?.baseUrl === "string" && providerConfig.baseUrl.trim()),
+  );
+  const hasKeyAliasCollision = rawProviderKey !== normalizedConfiguredProvider;
+  if (!hasCustomTransport || !hasKeyAliasCollision) {
+    if (!apiOwner || apiOwner === normalizedConfiguredProvider) {
+      return null;
+    }
   }
-  const provider = normalizeLowercaseStringOrEmpty(configuredProvider);
+  const provider = rawProviderKey;
   return {
     provider,
     model: normalizeStaticProviderModelId(provider, modelRaw.trim(), {
