@@ -27,7 +27,13 @@ import {
   resolveReconnectPolicy,
   sleepWithAbort,
 } from "../reconnect.js";
-import { formatError, getWebAuthAgeMs, logoutWeb, readWebSelfId } from "../session.js";
+import {
+  formatError,
+  getStatusCode,
+  getWebAuthAgeMs,
+  logoutWeb,
+  readWebSelfId,
+} from "../session.js";
 import { resolveWhatsAppSocketTiming } from "../socket-timing.js";
 import { getRuntimeConfig, getRuntimeConfigSourceSnapshot } from "./config.runtime.js";
 import { whatsappHeartbeatLog, whatsappLog } from "./loggers.js";
@@ -41,7 +47,10 @@ import { isLikelyWhatsAppCryptoError } from "./util.js";
 function isNonRetryableWebCloseStatus(statusCode: unknown): boolean {
   // WhatsApp 440 = session conflict ("Unknown Stream Errored (conflict)").
   // This is persistent until the operator resolves the conflicting session.
-  return statusCode === 440;
+  // WhatsApp 428 = precondition required / "Connection Terminated".
+  // The session state is expired or invalid; retrying makes the loop worse.
+  // Operator must re-link via `openclaw channels login --channel whatsapp`.
+  return statusCode === 440 || statusCode === 428;
 }
 
 type ReplyResolver = typeof import("./reply-resolver.runtime.js").getReplyFromConfig;
@@ -371,6 +380,26 @@ export async function monitorWebChannel(
           },
         });
       } catch (error) {
+        // A 428 during opening means the session is expired/invalid at the
+        // handshake level. Retrying will not help; stop cleanly so the
+        // operator gets a clear relink prompt instead of a generic channel exit.
+        if (getStatusCode(error) === 428) {
+          reconnectLogger.warn(
+            { connectionId, status: 428, error: formatError(error) },
+            "web reconnect: non-retryable close status during opening; stopping monitor",
+          );
+          statusController.noteClose({
+            statusCode: 428,
+            error: "session expired or precondition required",
+            healthState: "conflict",
+            reconnectAttempts: 0,
+          });
+          runtime.error(
+            `WhatsApp Web connection closed (status 428: session expired or precondition required). Relink with \`${formatCliCommand("openclaw channels login --channel whatsapp")}\`. Stopping web monitoring.`,
+          );
+          await controller.shutdown();
+          break;
+        }
         if (!isRetryableAuthUnstableError(error)) {
           throw error;
         }
@@ -544,8 +573,16 @@ export async function monitorWebChannel(
             },
             "web reconnect: non-retryable close status; stopping monitor",
           );
+          const nonRetryableReason =
+            decision.normalized.statusCode === 428
+              ? "session expired or precondition required"
+              : "session conflict";
+          const nonRetryableHint =
+            decision.normalized.statusCode === 428
+              ? "Relink with"
+              : "Resolve conflicting WhatsApp Web sessions, then relink with";
           runtime.error(
-            `WhatsApp Web connection closed (status ${decision.normalized.statusLabel}: session conflict). Resolve conflicting WhatsApp Web sessions, then relink with \`${formatCliCommand("openclaw channels login --channel whatsapp")}\`. Stopping web monitoring.`,
+            `WhatsApp Web connection closed (status ${decision.normalized.statusLabel}: ${nonRetryableReason}). ${nonRetryableHint} \`${formatCliCommand("openclaw channels login --channel whatsapp")}\`. Stopping web monitoring.`,
           );
         } else {
           reconnectLogger.warn(
