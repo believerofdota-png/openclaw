@@ -262,7 +262,10 @@ export function shouldSkipLocalBackendSelfPairing(params: {
   if (!isBackendClient) {
     return false;
   }
-  const usesSharedSecretAuth = params.authMethod === "token" || params.authMethod === "password";
+  const usesSharedSecretAuth =
+    params.authMethod === "token" ||
+    params.authMethod === "password" ||
+    params.authMethod === "none";
   const usesDeviceTokenAuth = params.authMethod === "device-token";
   return (
     (params.locality === "direct_local" || params.locality === "shared_secret_loopback_local") &&
