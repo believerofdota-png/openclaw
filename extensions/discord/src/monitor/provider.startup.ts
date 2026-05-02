@@ -45,6 +45,8 @@ type CreateClientFn = (
   plugins: ConstructorParameters<typeof Client>[2],
 ) => Client;
 type DiscordEventQueueOptions = NonNullable<ConstructorParameters<typeof Client>[0]["eventQueue"]>;
+const DISCORD_BOT_IDENTITY_TIMEOUT_MS = 3_000;
+const DISCORD_GATEWAY_PLUGIN_REGISTRATION_TIMEOUT_MS = 3_000;
 
 function registerLatePlugin(client: Client, plugin: Plugin) {
   void plugin.registerClient?.(client);
@@ -162,7 +164,25 @@ export async function createDiscordMonitorClient(params: {
     });
   }
   const gateway = client.getPlugin<GatewayPlugin>("gateway") as MutableDiscordGateway | undefined;
-  await waitForDiscordGatewayPluginRegistration(gateway);
+  const gatewayRegistration = waitForDiscordGatewayPluginRegistration(gateway);
+  if (gatewayRegistration) {
+    const registrationResult = await Promise.race([
+      gatewayRegistration.then(() => "registered" as const),
+      new Promise<"timeout">((resolve) => {
+        const timeout = setTimeout(
+          resolve,
+          DISCORD_GATEWAY_PLUGIN_REGISTRATION_TIMEOUT_MS,
+          "timeout",
+        );
+        timeout.unref?.();
+      }),
+    ]);
+    if (registrationResult === "timeout") {
+      params.runtime.log?.(
+        `discord: gateway plugin registration still pending after ${DISCORD_GATEWAY_PLUGIN_REGISTRATION_TIMEOUT_MS}ms; continuing startup and letting gateway lifecycle handle readiness.`,
+      );
+    }
+  }
   const gatewaySupervisor = params.createGatewaySupervisor({
     gateway,
     isDisallowedIntentsError: params.isDisallowedIntentsError,
@@ -192,15 +212,41 @@ export async function fetchDiscordBotIdentity(params: {
   client: Pick<Client, "fetchUser">;
   runtime: RuntimeEnv;
   logStartupPhase: (phase: string, details?: string) => void;
+  fallbackApplicationId?: string;
 }) {
   params.logStartupPhase("fetch-bot-identity:start");
   let botUser: Awaited<ReturnType<typeof params.client.fetchUser>>;
   try {
-    botUser = await params.client.fetchUser("@me");
+    const fetchUserPromise = params.client.fetchUser("@me");
+    fetchUserPromise.catch(() => undefined);
+    botUser = await Promise.race([
+      fetchUserPromise,
+      new Promise<"timeout">((resolve) => {
+        const timeout = setTimeout(resolve, DISCORD_BOT_IDENTITY_TIMEOUT_MS, "timeout");
+        timeout.unref?.();
+      }),
+    ]);
   } catch (err) {
     params.runtime.error?.(danger(`discord: failed to fetch bot identity: ${String(err)}`));
     params.logStartupPhase("fetch-bot-identity:error", String(err));
     throw new Error("Failed to resolve Discord bot identity", { cause: err });
+  }
+  if (botUser === "timeout") {
+    const fallbackApplicationId = normalizeOptionalString(params.fallbackApplicationId);
+    if (fallbackApplicationId) {
+      params.runtime.log?.(
+        `discord: bot identity fetch timed out after ${DISCORD_BOT_IDENTITY_TIMEOUT_MS}ms; using application id as startup fallback. Message send/receive is unaffected.`,
+      );
+      params.logStartupPhase(
+        "fetch-bot-identity:fallback",
+        `timeoutMs=${DISCORD_BOT_IDENTITY_TIMEOUT_MS} botUserId=${fallbackApplicationId}`,
+      );
+      return { botUserId: fallbackApplicationId, botUserName: undefined };
+    }
+    const details = `fetchUser("@me") timed out after ${DISCORD_BOT_IDENTITY_TIMEOUT_MS}ms`;
+    params.runtime.error?.(danger(`discord: failed to fetch bot identity: ${details}`));
+    params.logStartupPhase("fetch-bot-identity:error", details);
+    throw new Error("Failed to resolve Discord bot identity");
   }
 
   const botUserRecord = botUser as

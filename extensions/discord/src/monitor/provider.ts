@@ -488,6 +488,7 @@ export async function monitorDiscordProvider(opts: MonitorDiscordOpts = {}) {
     let { botUserId, botUserName } = await fetchDiscordBotIdentity({
       client,
       runtime,
+      fallbackApplicationId: applicationId,
       logStartupPhase: (phase, details) =>
         logDiscordStartupPhase({
           runtime,

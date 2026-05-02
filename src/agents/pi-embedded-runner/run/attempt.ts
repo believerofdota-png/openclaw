@@ -870,6 +870,7 @@ async function runMemoryOnlyEmbeddedAttempt(
   let finalAssistantPayloadText = "";
   let resolveCurrentPromptBoundary: (() => void) | undefined;
   let currentPromptBoundaryPromise: Promise<void> | undefined;
+  let currentPromptCompletionPromise: Promise<void> | undefined;
   const resetPromptBoundary = () => {
     currentPromptBoundaryPromise = new Promise<void>((resolve) => {
       resolveCurrentPromptBoundary = resolve;
@@ -977,6 +978,7 @@ async function runMemoryOnlyEmbeddedAttempt(
     memoryOnlyTrace.mark("prompt_submitted");
     resetPromptBoundary();
     const promptPromise = abortable(session.prompt(prompt));
+    currentPromptCompletionPromise = promptPromise;
     promptPromise.catch(() => undefined);
     await Promise.race([promptPromise, currentPromptBoundaryPromise]);
   };
@@ -1002,6 +1004,10 @@ async function runMemoryOnlyEmbeddedAttempt(
       })
     ) {
       memoryOnlyTrace.markZeroToolRetry();
+      // `message_end` lets memory-only runs return promptly, but pi keeps
+      // `isStreaming` true until prompt cleanup completes. Wait before issuing
+      // the retry so the SDK does not reject the second prompt as concurrent.
+      await currentPromptCompletionPromise;
       await promptOnce(
         buildMemoryOnlyZeroToolRetryPrompt({
           prompt: params.prompt,

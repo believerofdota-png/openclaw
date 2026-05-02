@@ -368,6 +368,30 @@ describe("monitorDiscordProvider", () => {
     expect(runtime.error).toHaveBeenCalledWith(expect.stringContaining("no usable id"));
   });
 
+  it("continues startup with the application id when Discord bot identity fetch stalls", async () => {
+    vi.useFakeTimers();
+    try {
+      const runtime = baseRuntime();
+      clientFetchUserMock.mockImplementationOnce(() => new Promise(() => {}) as never);
+
+      const monitorPromise = monitorDiscordProvider({
+        config: baseConfig(),
+        runtime,
+      });
+      await vi.advanceTimersByTimeAsync(3_000);
+      await monitorPromise;
+
+      const params = getFirstDiscordMessageHandlerParams<{ botUserId?: string }>();
+      expect(params?.botUserId).toBe("app-1");
+      expect(monitorLifecycleMock).toHaveBeenCalledTimes(1);
+      expect(runtime.log).toHaveBeenCalledWith(
+        expect.stringContaining("bot identity fetch timed out after 3000ms"),
+      );
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("does not double-stop thread bindings when lifecycle performs cleanup", async () => {
     await monitorDiscordProvider({
       config: baseConfig(),

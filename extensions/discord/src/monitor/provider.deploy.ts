@@ -10,6 +10,7 @@ import {
 import { logDiscordStartupPhase } from "./provider.startup-log.js";
 
 const DISCORD_DEPLOY_REJECTED_ENTRY_LIMIT = 3;
+const DISCORD_COMMAND_DEPLOY_BACKGROUND_DELAY_MS = process.env.NODE_ENV === "test" ? 0 : 30_000;
 
 type DiscordDeployErrorLike = {
   status?: unknown;
@@ -311,27 +312,35 @@ export function runDiscordCommandDeployInBackground(params: {
     accountId: params.accountId,
     phase: "deploy-commands:scheduled",
     startAt: params.startupStartedAt,
-    details: "mode=reconcile background=true",
+    details: `mode=reconcile background=true delayMs=${DISCORD_COMMAND_DEPLOY_BACKGROUND_DELAY_MS}`,
     isVerbose: params.isVerbose,
   });
-  void deployDiscordCommands(params)
-    .then(() => {
-      logDiscordStartupPhase({
-        runtime: params.runtime,
-        accountId: params.accountId,
-        phase: "deploy-commands:done",
-        startAt: params.startupStartedAt,
-        details: "background=true",
-        isVerbose: params.isVerbose,
+  const startDeploy = () => {
+    void deployDiscordCommands(params)
+      .then(() => {
+        logDiscordStartupPhase({
+          runtime: params.runtime,
+          accountId: params.accountId,
+          phase: "deploy-commands:done",
+          startAt: params.startupStartedAt,
+          details: "background=true",
+          isVerbose: params.isVerbose,
+        });
+      })
+      .catch((err: unknown) => {
+        params.runtime.log?.(
+          warn(
+            `discord: native slash command deploy background warning (not message send): ${formatErrorMessage(err)}`,
+          ),
+        );
       });
-    })
-    .catch((err: unknown) => {
-      params.runtime.log?.(
-        warn(
-          `discord: native slash command deploy background warning (not message send): ${formatErrorMessage(err)}`,
-        ),
-      );
-    });
+  };
+  if (DISCORD_COMMAND_DEPLOY_BACKGROUND_DELAY_MS <= 0) {
+    startDeploy();
+    return;
+  }
+  const timer = setTimeout(startDeploy, DISCORD_COMMAND_DEPLOY_BACKGROUND_DELAY_MS);
+  timer.unref?.();
 }
 
 export async function clearDiscordNativeCommands(params: {
