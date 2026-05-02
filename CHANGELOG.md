@@ -10,6 +10,7 @@ Docs: https://docs.openclaw.ai
 
 ### Fixes
 
+- Gateway/transcripts: validate transcript session-key cache hits with a cheap session-store fingerprint before falling back to full combined-store loads, avoiding repeated store scans on transcript updates while preserving stale mapping recovery. Fixes #76123. Thanks @kaka4413.
 - Status: show the `openai-codex` OAuth profile for `openai/gpt-*` sessions running through the native Codex runtime instead of reporting auth as unknown. (#76197) Thanks @mbelinky.
 
 ## 2026.5.2
