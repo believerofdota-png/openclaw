@@ -962,15 +962,14 @@ export async function sendMessageTelegram(
   if (!text || !text.trim()) {
     throw new Error("Message must be non-empty for Telegram sends");
   }
+  // Both markdown and html modes now use chunked text to handle messages > 4096 chars.
+  // Previously only html mode chunked, causing markdown payloads to fail with "message is too long".
+  // Fix for #75868 - regression of #67396 where markdown branch was never chunked.
+  // For markdown mode, render to Telegram HTML before chunking to preserve formatting.
+  // The plainText fallback uses opts.plainText (original text) if provided.
   let textResult: { messageId: string; chatId: string };
-  if (textMode === "html") {
-    textResult = await sendChunkedText(text, "text send");
-  } else {
-    textResult = await sendTelegramTextChunks(
-      [{ plainText: opts.plainText ?? text, htmlText: renderHtmlText(text) }],
-      "text send",
-    );
-  }
+  const renderedHtml = renderHtmlText(text);
+  textResult = await sendChunkedText(renderedHtml, "text send");
   recordChannelActivity({
     channel: "telegram",
     accountId: account.accountId,
