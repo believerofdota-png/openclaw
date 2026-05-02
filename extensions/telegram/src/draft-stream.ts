@@ -5,7 +5,12 @@ import {
 } from "openclaw/plugin-sdk/channel-lifecycle";
 import { formatErrorMessage } from "openclaw/plugin-sdk/error-runtime";
 import { buildTelegramThreadParams, type TelegramThreadSpec } from "./bot/helpers.js";
-import { isSafeToRetrySendError, isTelegramClientRejection } from "./network-errors.js";
+import {
+  getTelegramRetryAfterMs,
+  isSafeToRetrySendError,
+  isTelegramClientRejection,
+  isTelegramRateLimitError,
+} from "./network-errors.js";
 import { normalizeTelegramReplyToMessageId } from "./outbound-params.js";
 
 const TELEGRAM_STREAM_MAX_CHARS = 4096;
@@ -53,7 +58,33 @@ type SupersededTelegramPreview = {
   textSnapshot: string;
   parseMode?: "HTML";
   visibleSinceMs?: number;
+  /**
+   * When true the message should be retained in the chat rather than
+   * scheduled for deletion.  Set on overflow-chain splits where the
+   * superseded chunk is the first page of a multi-page stream.
+   */
+  retain?: boolean;
 };
+
+function findRawFitLength(
+  rawSlice: string,
+  maxChars: number,
+  renderFn: ((text: string) => TelegramDraftPreview) | undefined,
+): number {
+  let lo = 0;
+  let hi = rawSlice.length;
+  while (lo < hi) {
+    const mid = Math.ceil((lo + hi) / 2);
+    const chunk = rawSlice.slice(0, mid);
+    const chunkRendered = renderFn?.(chunk) ?? { text: chunk };
+    if (chunkRendered.text.trimEnd().length <= maxChars) {
+      lo = mid;
+    } else {
+      hi = mid - 1;
+    }
+  }
+  return lo;
+}
 
 export function createTelegramDraftStream(params: {
   api: Bot["api"];
@@ -66,8 +97,15 @@ export function createTelegramDraftStream(params: {
   minInitialChars?: number;
   /** Optional preview renderer (e.g. markdown -> HTML + parse mode). */
   renderText?: (text: string) => TelegramDraftPreview;
+  /** Renderer used for overflow continuation messages (textBaseOffset > 0). Falls back to renderText. */
+  renderContinuationText?: (text: string) => TelegramDraftPreview;
   /** Called when a late send resolves after forceNewMessage() switched generations. */
   onSupersededPreview?: (preview: SupersededTelegramPreview) => void;
+  /**
+   * Optional shared rate limiter across lanes. acquire() resolves when it is safe to send,
+   * enforcing a minimum inter-send interval across all streams sharing the bucket.
+   */
+  rateLimiter?: { acquire(): Promise<void> };
   log?: (message: string) => void;
   warn?: (message: string) => void;
 }): TelegramDraftStream {
@@ -78,6 +116,7 @@ export function createTelegramDraftStream(params: {
   const throttleMs = Math.max(250, params.throttleMs ?? DEFAULT_THROTTLE_MS);
   const minInitialChars = params.minInitialChars;
   const chatId = params.chatId;
+  let textBaseOffset = 0;
   const threadParams = buildTelegramThreadParams(params.thread);
   const replyToMessageId = normalizeTelegramReplyToMessageId(params.replyToMessageId);
   const replyParams =
@@ -98,6 +137,8 @@ export function createTelegramDraftStream(params: {
   let lastSentParseMode: "HTML" | undefined;
   let previewRevision = 0;
   let generation = 0;
+  let rateLimitedUntilMs = 0;
+  let pendingForceNewMessage = false;
   type PreviewSendParams = {
     renderedText: string;
     renderedParseMode: "HTML" | undefined;
@@ -194,22 +235,88 @@ export function createTelegramDraftStream(params: {
     if (streamState.stopped && !streamState.final) {
       return false;
     }
+    // Wait out any active 429 backoff at the entry point so newer pending text
+    // (accumulated while the failing send was in-flight) is used for the retry
+    // rather than the stale text the loop snapshotted before the failed send.
+    if (rateLimitedUntilMs > 0) {
+      const remaining = rateLimitedUntilMs - Date.now();
+      if (remaining > 0) {
+        await new Promise<void>((r) => setTimeout(r, remaining));
+      }
+      rateLimitedUntilMs = 0;
+      if (pendingForceNewMessage) {
+        pendingForceNewMessage = false;
+        textBaseOffset = 0;
+        resetStreamToNewMessage();
+      }
+    }
     const trimmed = text.trimEnd();
     if (!trimmed) {
       return false;
     }
-    const rendered = params.renderText?.(trimmed) ?? { text: trimmed };
+    const sliced = textBaseOffset > 0 ? trimmed.slice(textBaseOffset).trimStart() : trimmed;
+    if (!sliced) {
+      return false;
+    }
+    const renderFn =
+      textBaseOffset > 0 && params.renderContinuationText
+        ? params.renderContinuationText
+        : params.renderText;
+    const rendered = renderFn?.(sliced) ?? { text: sliced };
     const renderedText = rendered.text.trimEnd();
     const renderedParseMode = rendered.parseMode;
     if (!renderedText) {
       return false;
     }
     if (renderedText.length > maxChars) {
-      streamState.stopped = true;
-      params.warn?.(
-        `telegram stream preview stopped (text length ${renderedText.length} > ${maxChars})`,
+      // When the rendered slice overflows, chain to a new message.
+      const deliveredRaw = lastDeliveredText.length;
+      const deliveredLen =
+        deliveredRaw > textBaseOffset ? deliveredRaw - textBaseOffset : lastSentText.length;
+      if (deliveredLen > 0) {
+        // Already-delivered content provides the natural split point.
+        const supersededMessageId = streamMessageId;
+        const supersededTextSnapshot = lastDeliveredText;
+        textBaseOffset += deliveredLen;
+        resetStreamToNewMessage();
+        lastDeliveredText = "";
+        streamState.stopped = false;
+        if (typeof supersededMessageId === "number") {
+          params.onSupersededPreview?.({
+            messageId: supersededMessageId,
+            textSnapshot: supersededTextSnapshot,
+            retain: true,
+          });
+        }
+        params.log?.(
+          `telegram stream preview overflow (${renderedText.length} > ${maxChars}); chaining to new message (offset=${textBaseOffset})`,
+        );
+        const overflowSlice = trimmed.slice(textBaseOffset).trimStart();
+        if (overflowSlice) {
+          return await sendOrEditStreamMessage(text);
+        }
+        return true;
+      }
+      // Nothing delivered yet: binary-search for the largest fitting prefix and send it,
+      // then chain the remainder so the stream keeps draining.
+      const fitLen = findRawFitLength(sliced, maxChars, renderFn);
+      if (fitLen === 0) {
+        streamState.stopped = true;
+        params.warn?.(
+          `telegram stream preview stopped (text length ${renderedText.length} > ${maxChars})`,
+        );
+        return false;
+      }
+      params.log?.(
+        `telegram stream preview overflow (${renderedText.length} > ${maxChars}); splitting at raw offset ${textBaseOffset + fitLen}`,
       );
-      return false;
+      const fitText = trimmed.slice(0, textBaseOffset + fitLen);
+      const sent = await sendOrEditStreamMessage(fitText);
+      if (!sent) {
+        return false;
+      }
+      streamState.stopped = false;
+      return await sendOrEditStreamMessage(text);
     }
     if (renderedText === lastSentText && renderedParseMode === lastSentParseMode) {
       return true;
@@ -224,6 +331,7 @@ export function createTelegramDraftStream(params: {
 
     lastSentText = renderedText;
     lastSentParseMode = renderedParseMode;
+    await params.rateLimiter?.acquire();
     try {
       const sent = await sendMessageTransportPreview({
         renderedText,
@@ -236,6 +344,21 @@ export function createTelegramDraftStream(params: {
       }
       return sent;
     } catch (err) {
+      if (isTelegramRateLimitError(err)) {
+        const retryAfterMs = getTelegramRetryAfterMs(err) ?? 5_000;
+        const backoffMs = retryAfterMs + 500;
+        rateLimitedUntilMs = Date.now() + backoffMs;
+        // Clear sent-state markers so the retry does not hit the duplicate-text early-exit.
+        lastSentText = "";
+        lastSentParseMode = undefined;
+        params.warn?.(
+          `telegram stream preview rate limited; backing off ${retryAfterMs}ms (retry_after from API)`,
+        );
+        // Return false immediately without sleeping. The backoff wait is deferred to
+        // the start of the next sendOrEditStreamMessage call. The draft loop only
+        // restores the failed snapshot when no newer update() arrived in-flight.
+        return false;
+      }
       streamState.stopped = true;
       params.warn?.(`telegram stream preview failed: ${formatErrorMessage(err)}`);
       return false;
@@ -271,7 +394,7 @@ export function createTelegramDraftStream(params: {
     await stopForClear();
   };
 
-  const forceNewMessage = () => {
+  const resetStreamToNewMessage = () => {
     streamState.stopped = false;
     streamState.final = false;
     generation += 1;
@@ -282,6 +405,19 @@ export function createTelegramDraftStream(params: {
     lastSentParseMode = undefined;
     loop.resetPending();
     loop.resetThrottleWindow();
+  };
+
+  const forceNewMessage = () => {
+    if (rateLimitedUntilMs > 0 && Date.now() < rateLimitedUntilMs) {
+      const remainingMs = rateLimitedUntilMs - Date.now();
+      params.warn?.(
+        `telegram stream preview: forceNewMessage suppressed during 429 backoff (${remainingMs}ms remaining); lane rotation deferred`,
+      );
+      pendingForceNewMessage = true;
+      return;
+    }
+    textBaseOffset = 0;
+    resetStreamToNewMessage();
   };
 
   const materialize = async (): Promise<number | undefined> => {
@@ -306,3 +442,7 @@ export function createTelegramDraftStream(params: {
     sendMayHaveLanded: () => messageSendAttempted && typeof streamMessageId !== "number",
   };
 }
+
+export const __testing = {
+  resetTelegramDraftStreamForTests: () => {},
+};
