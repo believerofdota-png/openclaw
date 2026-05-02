@@ -11,12 +11,63 @@ import {
 import {
   getBrowserControlServerTestState,
   getPwMocks,
+  setBrowserControlServerSsrFPolicy,
+  setBrowserControlServerTabUrl,
 } from "./server.control-server.test-harness.js";
 import { getBrowserTestFetch, type BrowserTestFetch } from "./test-support/fetch.js";
 
 const state = getBrowserControlServerTestState();
 const pwMocks = getPwMocks();
 const realFetch: BrowserTestFetch = (input, init) => getBrowserTestFetch()(input, init);
+
+type GuardedCurrentTabRouteCase = {
+  method: "GET" | "POST";
+  path: string;
+  body?: Record<string, unknown>;
+  mockName:
+    | "getConsoleMessagesViaPlaywright"
+    | "getPageErrorsViaPlaywright"
+    | "getNetworkRequestsViaPlaywright"
+    | "responseBodyViaPlaywright"
+    | "traceStartViaPlaywright"
+    | "traceStopViaPlaywright";
+};
+
+const guardedCurrentTabRouteCases: readonly GuardedCurrentTabRouteCase[] = [
+  {
+    method: "GET",
+    path: "/console?targetId=abcd1234",
+    mockName: "getConsoleMessagesViaPlaywright",
+  },
+  {
+    method: "GET",
+    path: "/errors?targetId=abcd1234",
+    mockName: "getPageErrorsViaPlaywright",
+  },
+  {
+    method: "GET",
+    path: "/requests?targetId=abcd1234",
+    mockName: "getNetworkRequestsViaPlaywright",
+  },
+  {
+    method: "POST",
+    path: "/response/body",
+    body: { targetId: "abcd1234", url: "**/api/data" },
+    mockName: "responseBodyViaPlaywright",
+  },
+  {
+    method: "POST",
+    path: "/trace/start",
+    body: { targetId: "abcd1234" },
+    mockName: "traceStartViaPlaywright",
+  },
+  {
+    method: "POST",
+    path: "/trace/stop",
+    body: { targetId: "abcd1234" },
+    mockName: "traceStopViaPlaywright",
+  },
+] as const;
 
 async function withSymlinkPathEscape<T>(params: {
   rootDir: string;
@@ -437,6 +488,25 @@ describe("browser control server", () => {
         path: expect.stringContaining("safe-trace.zip"),
       }),
     );
+  });
+
+  it("blocks guarded debug and export routes for disallowed current tab URLs", async () => {
+    setBrowserControlServerSsrFPolicy({ allowPrivateNetwork: false });
+    setBrowserControlServerTabUrl("http://127.0.0.1:8080/admin");
+    const base = await startServerAndBase();
+
+    for (const routeCase of guardedCurrentTabRouteCases) {
+      const res = await realFetch(`${base}${routeCase.path}`, {
+        method: routeCase.method,
+        headers: routeCase.body ? { "Content-Type": "application/json" } : undefined,
+        body: routeCase.body ? JSON.stringify(routeCase.body) : undefined,
+      });
+      expect(res.status).toBe(400);
+      const body = (await res.json()) as { error?: unknown };
+      expect(typeof body.error).toBe("string");
+      expect(body.error).not.toBe("");
+      expect(pwMocks[routeCase.mockName]).not.toHaveBeenCalled();
+    }
   });
 
   it("wait/download rejects traversal path outside downloads dir", async () => {
