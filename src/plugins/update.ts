@@ -938,6 +938,10 @@ export async function updateNpmInstalledPlugins(params: {
         clawhubPackage: clawhubResult.clawhub.clawhubPackage,
         clawhubFamily: clawhubResult.clawhub.clawhubFamily,
         clawhubChannel: clawhubResult.clawhub.clawhubChannel,
+        clawpackSha256: clawhubResult.clawhub.clawpackSha256,
+        clawpackSpecVersion: clawhubResult.clawhub.clawpackSpecVersion,
+        clawpackManifestSha256: clawhubResult.clawhub.clawpackManifestSha256,
+        clawpackSize: clawhubResult.clawhub.clawpackSize,
       });
     } else if (record.source === "git") {
       const gitResult = result as Extract<
