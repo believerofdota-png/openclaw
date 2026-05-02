@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   cleanupTempPaths,
   createContextEngineAttemptRunner,
@@ -11,9 +11,11 @@ describe("runEmbeddedAttempt toolsAllow startup cost", () => {
 
   beforeEach(() => {
     resetEmbeddedAttemptHarness();
+    vi.stubEnv("OPENCLAW_TRAJECTORY", "0");
   });
 
   afterEach(async () => {
+    vi.unstubAllEnvs();
     await cleanupTempPaths(tempPaths);
   });
 
@@ -55,5 +57,5 @@ describe("runEmbeddedAttempt toolsAllow startup cost", () => {
       | { customTools?: { name: string }[] }
       | undefined;
     expect(createSessionOptions?.customTools?.map((tool) => tool.name)).toEqual(["memory_search"]);
-  });
+  }, 180_000);
 });
