@@ -33,7 +33,10 @@ import {
 import type { ResolvedSlackAccount } from "../../accounts.js";
 import { reactSlackMessage } from "../../actions.js";
 import { formatSlackFileReference } from "../../file-reference.js";
-import { hasSlackThreadParticipationWithPersistence } from "../../sent-thread-cache.js";
+import {
+  hasSlackThreadParticipation,
+  hasSlackThreadParticipationWithPersistence,
+} from "../../sent-thread-cache.js";
 import type { SlackMessageEvent } from "../../types.js";
 import {
   normalizeAllowListLower,
@@ -354,19 +357,29 @@ export async function prepareSlackMessage(params: {
       `slack: routed via bound conversation ${runtimeBinding.conversation.conversationId} -> ${runtimeBinding.targetSessionKey}`,
     );
   }
+  const storePath = resolveStorePath(ctx.cfg.session?.store, {
+    agentId: route.agentId,
+  });
+  const hasThreadParticipationCandidate =
+    !isDirectMessage && Boolean(ctx.botUserId) && Boolean(message.thread_ts);
+  const hadCachedThreadParticipation =
+    hasThreadParticipationCandidate && message.thread_ts
+      ? hasSlackThreadParticipation(account.accountId, message.channel, message.thread_ts)
+      : false;
+  const hasThreadParticipation =
+    hasThreadParticipationCandidate && message.thread_ts
+      ? await hasSlackThreadParticipationWithPersistence({
+          accountId: account.accountId,
+          channelId: message.channel,
+          threadTs: message.thread_ts,
+        })
+      : false;
   const implicitMentionKinds =
     isDirectMessage || !ctx.botUserId || !message.thread_ts
       ? []
       : [
           ...implicitMentionKindWhen("reply_to_bot", message.parent_user_id === ctx.botUserId),
-          ...implicitMentionKindWhen(
-            "bot_thread_participant",
-            await hasSlackThreadParticipationWithPersistence({
-              accountId: account.accountId,
-              channelId: message.channel,
-              threadTs: message.thread_ts,
-            }),
-          ),
+          ...implicitMentionKindWhen("bot_thread_participant", hasThreadParticipation),
         ];
 
   let resolvedSenderName = normalizeOptionalString(message.username);
@@ -480,6 +493,18 @@ export async function prepareSlackMessage(params: {
     ? (channelConfig?.requireMention ?? ctx.defaultRequireMention)
     : false;
 
+  if (message._ambiguousThreadReply) {
+    ctx.logger.info(
+      {
+        channel: message.channel,
+        ts: message.ts,
+        parentUserId: message.parent_user_id,
+      },
+      "skipping ambiguous slack thread reply",
+    );
+    return null;
+  }
+
   // Allow "control commands" to bypass mention gating if sender is authorized.
   const canDetectMention = Boolean(ctx.botUserId) || mentionRegexes.length > 0;
   const mentionDecision = resolveInboundMentionDecision({
@@ -499,6 +524,32 @@ export async function prepareSlackMessage(params: {
     },
   });
   const effectiveWasMentioned = mentionDecision.effectiveWasMentioned;
+
+  // Diagnostic: log thread continuation decision at info level for traceability.
+  if (isThreadReply && message.thread_ts && isRoom) {
+    const reason = wasMentioned
+      ? "explicit-mention"
+      : message.parent_user_id === ctx.botUserId
+        ? "parent-bot"
+        : hadCachedThreadParticipation
+          ? "cached-participation"
+          : hasThreadParticipation
+            ? "persisted-participation"
+            : "none";
+    ctx.logger.info(
+      {
+        channel: message.channel,
+        threadTs: message.thread_ts,
+        requireMention: shouldRequireMention,
+        implicitMention: mentionDecision.implicitMention,
+        matchedKinds: mentionDecision.matchedImplicitMentionKinds,
+        reason,
+        accepted: !mentionDecision.shouldSkip,
+      },
+      "slack thread continuation decision",
+    );
+  }
+
   if (isRoom && shouldRequireMention && mentionDecision.shouldSkip) {
     ctx.logger.info({ channel: message.channel, reason: "no-mention" }, "skipping channel message");
     const pendingText = (message.text ?? "").trim();
@@ -558,7 +609,7 @@ export async function prepareSlackMessage(params: {
     Boolean(
       ackReaction &&
       shouldAckReactionGate({
-        scope: ctx.ackReactionScope as AckReactionScope | undefined,
+        scope: ctx.ackReactionScope as AckReactionScope,
         isDirect: isDirectMessage,
         isGroup: isRoomish,
         isMentionableGroup: isRoom,
@@ -623,9 +674,6 @@ export async function prepareSlackMessage(params: {
       ? ` thread_ts: ${threadTs}${message.parent_user_id ? ` parent_user_id: ${message.parent_user_id}` : ""}`
       : "";
   const textWithId = `${rawBody}\n[slack message id: ${message.ts} channel: ${message.channel}${threadInfo}]`;
-  const storePath = resolveStorePath(ctx.cfg.session?.store, {
-    agentId: route.agentId,
-  });
   const envelopeOptions = resolveEnvelopeFormatOptions(ctx.cfg);
   const previousTimestamp = readSessionUpdatedAt({
     storePath,
@@ -838,5 +886,6 @@ export async function prepareSlackMessage(params: {
     ackReactionMessageTs,
     ackReactionValue,
     ackReactionPromise,
+    storePath,
   };
 }
