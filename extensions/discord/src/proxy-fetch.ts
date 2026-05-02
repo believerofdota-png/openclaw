@@ -1,10 +1,15 @@
-import { isIP } from "node:net";
 import type { OpenClawConfig } from "openclaw/plugin-sdk/config-types";
-import { makeProxyFetch } from "openclaw/plugin-sdk/fetch-runtime";
 import { danger } from "openclaw/plugin-sdk/runtime-env";
 import type { RuntimeEnv } from "openclaw/plugin-sdk/runtime-env";
-import { normalizeLowercaseStringOrEmpty } from "openclaw/plugin-sdk/text-runtime";
 import type { ResolvedDiscordAccount } from "./accounts.js";
+import {
+  hasDiscordManagedProxyConfig,
+  resolveDiscordFetch,
+  resolveDiscordTransport,
+  validateDiscordProxyUrl,
+  type DiscordTransport,
+} from "./fetch.js";
+import { makeProxyFetch } from "./proxy.js";
 
 function resolveDiscordProxyUrl(
   account: Pick<ResolvedDiscordAccount, "config">,
@@ -22,11 +27,54 @@ function resolveDiscordProxyUrl(
   return trimmed || undefined;
 }
 
-function resolveDiscordProxyFetchByUrl(
+export function resolveDiscordProxyTransportByUrl(
+  proxyUrl: string | undefined,
+  runtime?: Pick<RuntimeEnv, "error">,
+): DiscordTransport | undefined {
+  const explicitProxy = proxyUrl?.trim();
+  if (explicitProxy) {
+    return withValidatedDiscordProxy(explicitProxy, runtime, (proxy) =>
+      resolveDiscordTransport(makeProxyFetch(proxy)),
+    );
+  }
+  if (!hasDiscordManagedProxyConfig()) {
+    return undefined;
+  }
+  try {
+    return resolveDiscordTransport(undefined);
+  } catch (err) {
+    runtime?.error?.(danger(`discord: invalid proxy: ${String(err)}`));
+    return undefined;
+  }
+}
+
+export function resolveDiscordProxyTransportForAccount(
+  account: Pick<ResolvedDiscordAccount, "config">,
+  cfg: OpenClawConfig,
+  runtime?: Pick<RuntimeEnv, "error">,
+): DiscordTransport | undefined {
+  return resolveDiscordProxyTransportByUrl(resolveDiscordProxyUrl(account, cfg), runtime);
+}
+
+export function resolveDiscordProxyFetchByUrl(
   proxyUrl: string | undefined,
   runtime?: Pick<RuntimeEnv, "error">,
 ): typeof fetch | undefined {
-  return withValidatedDiscordProxy(proxyUrl, runtime, (proxy) => makeProxyFetch(proxy));
+  const explicitProxy = proxyUrl?.trim();
+  if (explicitProxy) {
+    return withValidatedDiscordProxy(explicitProxy, runtime, (proxy) =>
+      resolveDiscordFetch(makeProxyFetch(proxy)),
+    );
+  }
+  if (!hasDiscordManagedProxyConfig()) {
+    return undefined;
+  }
+  try {
+    return resolveDiscordFetch(undefined);
+  } catch (err) {
+    runtime?.error?.(danger(`discord: invalid proxy: ${String(err)}`));
+    return undefined;
+  }
 }
 
 export function resolveDiscordProxyFetchForAccount(
@@ -50,43 +98,9 @@ export function withValidatedDiscordProxy<T>(
     validateDiscordProxyUrl(proxy);
     return createValue(proxy);
   } catch (err) {
-    runtime?.error?.(danger(`discord: invalid rest proxy: ${String(err)}`));
+    runtime?.error?.(danger(`discord: invalid proxy: ${String(err)}`));
     return undefined;
   }
 }
 
-export function validateDiscordProxyUrl(proxyUrl: string): string {
-  let parsed: URL;
-  try {
-    parsed = new URL(proxyUrl);
-  } catch {
-    throw new Error("Proxy URL must be a valid http or https URL");
-  }
-  if (!["http:", "https:"].includes(parsed.protocol)) {
-    throw new Error("Proxy URL must use http or https");
-  }
-  if (!isLoopbackProxyHostname(parsed.hostname)) {
-    throw new Error("Proxy URL must target a loopback host");
-  }
-  return proxyUrl;
-}
-
-function isLoopbackProxyHostname(hostname: string): boolean {
-  const normalized = normalizeLowercaseStringOrEmpty(hostname);
-  if (!normalized) {
-    return false;
-  }
-  const bracketless =
-    normalized.startsWith("[") && normalized.endsWith("]") ? normalized.slice(1, -1) : normalized;
-  if (bracketless === "localhost") {
-    return true;
-  }
-  const ipFamily = isIP(bracketless);
-  if (ipFamily === 4) {
-    return bracketless.startsWith("127.");
-  }
-  if (ipFamily === 6) {
-    return bracketless === "::1" || bracketless === "0:0:0:0:0:0:0:1";
-  }
-  return false;
-}
+export { validateDiscordProxyUrl };
