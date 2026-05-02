@@ -9,6 +9,7 @@ Docs: https://docs.openclaw.ai
 - Gateway/startup: skip plugin-backed auth-profile overlays during startup secrets preflight, reducing gateway readiness latency while keeping reload and OAuth recovery paths overlay-capable. (#68327) Thanks @JIRBOY.
 
 ### Fixes
+- WhatsApp: suppress reasoning at pipeline level via onReasoningStream no-op. Refs #74886. (#75258) Thanks @ThiagoCAltoe.
 
 - Control UI/sessions: bound the default Sessions tab query to recent activity and fewer rows, avoiding expensive full-history loads while keeping filters editable. Fixes #76050. (#76051) Thanks @Neomail2.
 - Gateway/channels: cap startup fanout at four channel/account handoffs and recover from Bonjour ciao self-probe races, reducing Windows startup stalls with many Telegram accounts. Fixes #75687.
