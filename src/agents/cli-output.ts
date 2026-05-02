@@ -1,7 +1,36 @@
 import type { CliBackendConfig } from "../config/types.js";
+import { redactSensitiveFieldValue, redactToolPayloadText } from "../logging/redact.js";
 import { extractBalancedJsonFragments } from "../shared/balanced-json.js";
 import { normalizeLowercaseStringOrEmpty } from "../shared/string-coerce.js";
 import { isRecord } from "../utils.js";
+
+function sanitizeToolArgs(value: unknown, seen = new WeakSet<object>()): unknown {
+  if (typeof value === "string") {
+    return redactToolPayloadText(value);
+  }
+  if (Array.isArray(value)) {
+    if (seen.has(value)) {
+      return "[Circular]";
+    }
+    seen.add(value);
+    return value.map((item) => sanitizeToolArgs(item, seen));
+  }
+  if (value && typeof value === "object") {
+    if (seen.has(value)) {
+      return "[Circular]";
+    }
+    seen.add(value);
+    const out: Record<string, unknown> = {};
+    for (const [key, child] of Object.entries(value as Record<string, unknown>)) {
+      out[key] =
+        typeof child === "string"
+          ? redactSensitiveFieldValue(key, child)
+          : sanitizeToolArgs(child, seen);
+    }
+    return out;
+  }
+  return value;
+}
 
 type CliUsage = {
   input?: number;
@@ -379,15 +408,35 @@ function parseClaudeCliStreamingDelta(params: {
   };
 }
 
+export type CliToolEvent =
+  | { phase: "start"; name: string; toolCallId: string; args: Record<string, unknown> }
+  | { phase: "update"; toolCallId: string }
+  | { phase: "result"; name: string; toolCallId: string; args: Record<string, unknown> };
+
+type InFlightToolCall = {
+  name: string;
+  toolCallId: string;
+  partialJson: string;
+};
+
+type CompletedToolCall = {
+  name: string;
+  toolCallId: string;
+  args: Record<string, unknown>;
+};
+
 export function createCliJsonlStreamingParser(params: {
   backend: CliBackendConfig;
   providerId: string;
   onAssistantDelta: (delta: CliStreamingDelta) => void;
+  onToolEvent?: (event: CliToolEvent) => void;
 }) {
   let lineBuffer = "";
   let assistantText = "";
   let sessionId: string | undefined;
   let usage: CliUsage | undefined;
+  const inFlightTools = new Map<number, InFlightToolCall>();
+  const completedTools: CompletedToolCall[] = [];
 
   const handleParsedRecord = (parsed: Record<string, unknown>) => {
     sessionId = pickCliSessionId(parsed, params.backend) ?? sessionId;
@@ -396,6 +445,71 @@ export function createCliJsonlStreamingParser(params: {
     }
     if (isRecord(parsed.usage)) {
       usage = toCliUsage(parsed.usage) ?? usage;
+    }
+
+    if (
+      params.onToolEvent &&
+      usesClaudeStreamJsonDialect({ backend: params.backend, providerId: params.providerId }) &&
+      parsed.type === "stream_event" &&
+      isRecord(parsed.event)
+    ) {
+      const evt = parsed.event;
+      const index = typeof evt.index === "number" ? evt.index : -1;
+
+      if (
+        evt.type === "content_block_start" &&
+        isRecord(evt.content_block) &&
+        evt.content_block.type === "tool_use" &&
+        typeof evt.content_block.id === "string" &&
+        typeof evt.content_block.name === "string"
+      ) {
+        const toolCallId = evt.content_block.id;
+        const name = evt.content_block.name;
+        inFlightTools.set(index, { name, toolCallId, partialJson: "" });
+        return;
+      }
+
+      if (
+        evt.type === "content_block_delta" &&
+        isRecord(evt.delta) &&
+        evt.delta.type === "input_json_delta" &&
+        typeof evt.delta.partial_json === "string"
+      ) {
+        const tool = inFlightTools.get(index);
+        if (tool) {
+          tool.partialJson += evt.delta.partial_json;
+          params.onToolEvent({
+            phase: "update",
+            toolCallId: tool.toolCallId,
+          });
+        }
+        return;
+      }
+
+      if (evt.type === "content_block_stop") {
+        const tool = inFlightTools.get(index);
+        if (tool) {
+          inFlightTools.delete(index);
+          let args: Record<string, unknown> = {};
+          try {
+            const parsed = JSON.parse(tool.partialJson || "{}");
+            if (isRecord(parsed)) {
+              args = parsed;
+            }
+          } catch {
+            // partial JSON from interrupted stream — emit empty args
+          }
+          const sanitized = sanitizeToolArgs(args) as Record<string, unknown>;
+          params.onToolEvent({
+            phase: "start",
+            name: tool.name,
+            toolCallId: tool.toolCallId,
+            args: sanitized,
+          });
+          completedTools.push({ name: tool.name, toolCallId: tool.toolCallId, args: sanitized });
+        }
+        return;
+      }
     }
 
     const delta = parseClaudeCliStreamingDelta({
@@ -451,6 +565,16 @@ export function createCliJsonlStreamingParser(params: {
     },
     finish() {
       flushLines(true);
+      if (params.onToolEvent) {
+        for (const tool of completedTools) {
+          params.onToolEvent({
+            phase: "result",
+            name: tool.name,
+            toolCallId: tool.toolCallId,
+            args: tool.args,
+          });
+        }
+      }
     },
   };
 }
