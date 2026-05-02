@@ -21,6 +21,7 @@ import {
 vi.unmock("../version.js");
 
 vi.mock("./runtime-prepare.runtime.js", () => ({
+  SecretProviderResolutionError: Error,
   createResolverContext: ({
     sourceConfig,
     env,

@@ -362,6 +362,7 @@ export async function prepareSecretsRuntimeSnapshot(params: {
     createResolverContext,
     resolveRuntimeWebTools,
     resolveSecretRefValues,
+    SecretProviderResolutionError,
   } = await loadRuntimePrepareHelpers();
   const loadablePluginOrigins =
     params.loadablePluginOrigins ??
@@ -378,6 +379,8 @@ export async function prepareSecretsRuntimeSnapshot(params: {
     context,
     loadablePluginOrigins,
   });
+
+  const configAssignmentCount = context.assignments.length;
 
   if (includeAuthStoreRefs) {
     const loadAuthStore = params.loadAuthStore ?? loadAuthProfileStoreForSecretsRuntime;
@@ -396,17 +399,41 @@ export async function prepareSecretsRuntimeSnapshot(params: {
     }
   }
 
-  if (context.assignments.length > 0) {
-    const refs = context.assignments.map((assignment) => assignment.ref);
+  const configAssignments = context.assignments.slice(0, configAssignmentCount);
+  const authStoreAssignments = context.assignments.slice(configAssignmentCount);
+
+  if (configAssignments.length > 0) {
+    const refs = configAssignments.map((assignment) => assignment.ref);
     const resolved = await resolveSecretRefValues(refs, {
       config: sourceConfig,
       env: context.env,
       cache: context.cache,
     });
     applyResolvedAssignments({
-      assignments: context.assignments,
+      assignments: configAssignments,
       resolved,
     });
+  }
+
+  for (const assignment of authStoreAssignments) {
+    try {
+      const resolved = await resolveSecretRefValues([assignment.ref], {
+        config: sourceConfig,
+        env: context.env,
+        cache: context.cache,
+      });
+      applyResolvedAssignments({ assignments: [assignment], resolved });
+    } catch (err) {
+      if (err instanceof SecretProviderResolutionError) {
+        context.warnings.push({
+          code: "SECRETS_AUTH_PROFILE_REF_UNRESOLVED",
+          path: assignment.path,
+          message: `${assignment.path}: auth-profile credential could not be resolved; profile will remain unavailable. ${String(err)}`,
+        });
+      } else {
+        throw err;
+      }
+    }
   }
 
   const snapshot = {
