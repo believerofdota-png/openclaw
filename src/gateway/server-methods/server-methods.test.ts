@@ -2006,7 +2006,14 @@ describe("gateway healthHandlers.health cache freshness", () => {
       probe: false,
       includeSensitive: false,
     });
-    expect(respond).toHaveBeenCalledWith(true, fresh, undefined);
+    expect(respond).toHaveBeenCalledWith(
+      true,
+      {
+        ...fresh,
+        connection: { connected: false, rttMs: null, lastHeartbeatAt: null },
+      },
+      undefined,
+    );
   });
 
   it("refreshes cached health when a runtime account is missing from the cached account summary", async () => {
@@ -2086,7 +2093,14 @@ describe("gateway healthHandlers.health cache freshness", () => {
       probe: false,
       includeSensitive: false,
     });
-    expect(respond).toHaveBeenCalledWith(true, fresh, undefined);
+    expect(respond).toHaveBeenCalledWith(
+      true,
+      {
+        ...fresh,
+        connection: { connected: false, rttMs: null, lastHeartbeatAt: null },
+      },
+      undefined,
+    );
   });
 });
 
