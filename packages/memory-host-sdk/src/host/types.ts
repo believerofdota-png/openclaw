@@ -38,6 +38,7 @@ export type MemorySearchRuntimeDebug = {
   managerInitMs?: number;
   waitForPendingUpdateMs?: number;
   syncBeforeSearchMs?: number;
+  qmdSyncSkippedForActiveMemory?: boolean;
   mcporterDaemonStartMs?: number;
   mcporterCallMs?: number;
   directQmdCallMs?: number;

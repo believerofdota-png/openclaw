@@ -29,6 +29,7 @@ describe("runEmbeddedPiAgent memory-only forwarding", () => {
       embeddedMode: "memory-only",
       toolsAllow: ["memory_recall", "memory_search", "memory_get"],
       requiredFirstToolName: "memory_recall",
+      requiredFirstToolParams: { query: "favorite food" },
       bootstrapContextMode: "lightweight",
     });
 
@@ -37,6 +38,7 @@ describe("runEmbeddedPiAgent memory-only forwarding", () => {
         embeddedMode: "memory-only",
         toolsAllow: ["memory_recall", "memory_search", "memory_get"],
         requiredFirstToolName: "memory_recall",
+        requiredFirstToolParams: { query: "favorite food" },
         bootstrapContextMode: "lightweight",
       }),
     );

@@ -244,6 +244,7 @@ export function createMemorySearchTool(options: {
                 managerInitMs?: number;
                 waitForPendingUpdateMs?: number;
                 syncBeforeSearchMs?: number;
+                qmdSyncSkippedForActiveMemory?: boolean;
                 mcporterDaemonStartMs?: number;
                 mcporterCallMs?: number;
                 directQmdCallMs?: number;
@@ -332,6 +333,7 @@ export function createMemorySearchTool(options: {
               managerInitMs: latestDebug?.managerInitMs,
               waitForPendingUpdateMs: latestDebug?.waitForPendingUpdateMs,
               syncBeforeSearchMs: latestDebug?.syncBeforeSearchMs,
+              qmdSyncSkippedForActiveMemory: latestDebug?.qmdSyncSkippedForActiveMemory,
               mcporterDaemonStartMs: latestDebug?.mcporterDaemonStartMs,
               mcporterCallMs: latestDebug?.mcporterCallMs,
               directQmdCallMs: latestDebug?.directQmdCallMs,

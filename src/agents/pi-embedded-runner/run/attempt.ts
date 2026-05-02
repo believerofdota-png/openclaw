@@ -162,6 +162,7 @@ import {
 } from "../../tool-allowlist-guard.js";
 import { UNKNOWN_TOOL_THRESHOLD } from "../../tool-loop-detection.js";
 import { normalizeToolName } from "../../tool-policy.js";
+import type { AnyAgentTool } from "../../tools/common.js";
 import { shouldAllowProviderOwnedThinkingReplay } from "../../transcript-policy.js";
 import { normalizeUsage, type NormalizedUsage, type UsageLike } from "../../usage.js";
 import { DEFAULT_BOOTSTRAP_FILENAME } from "../../workspace.js";
@@ -523,6 +524,7 @@ const MEMORY_ONLY_EMBEDDED_TOOL_SET = new Set<string>(
 const MEMORY_ONLY_EMBEDDED_SYSTEM_PROMPT =
   "You are a memory retrieval worker for another OpenClaw agent. " +
   "Use only the available memory tools. Return either NONE or concise memory context relevant to the final answer.";
+const MEMORY_ONLY_EMPTY_REPLY_TEXT = "NONE";
 
 type MemoryOnlyEmbeddedTracePhase =
   | "setup_complete"
@@ -534,7 +536,7 @@ type MemoryOnlyEmbeddedTracePhase =
   | "timeout"
   | "error";
 
-type RequiredMemoryOnlyFirstToolName = "memory_recall";
+export type RequiredMemoryOnlyFirstToolName = "memory_recall" | "memory_search";
 
 export function createMemoryOnlyEmbeddedTraceTracker(params?: {
   onTrace?: (trace: MemoryOnlyEmbeddedTrace) => void;
@@ -545,6 +547,16 @@ export function createMemoryOnlyEmbeddedTraceTracker(params?: {
   markMemoryToolResult: (toolName: string, isError?: boolean) => MemoryOnlyEmbeddedTrace;
   markZeroToolRetry: () => MemoryOnlyEmbeddedTrace;
   markNoMemoryToolCall: () => MemoryOnlyEmbeddedTrace;
+  markRequiredFirstTool: (params: {
+    toolName: string;
+    status: "ok" | "empty" | "missing" | "error";
+    warning?: string;
+    error?: string;
+    queryChars?: number;
+    inputSource?: string;
+  }) => MemoryOnlyEmbeddedTrace;
+  markSummarizerAttempted: () => MemoryOnlyEmbeddedTrace;
+  markSummarizerEmpty: (warning?: string) => MemoryOnlyEmbeddedTrace;
   markReturn: () => MemoryOnlyEmbeddedTrace;
   snapshot: () => MemoryOnlyEmbeddedTrace;
 } {
@@ -614,6 +626,33 @@ export function createMemoryOnlyEmbeddedTraceTracker(params?: {
       trace.warning = "no_memory_tool_call";
       return publish();
     },
+    markRequiredFirstTool({ toolName, status, warning, error, queryChars, inputSource }) {
+      trace.requiredFirstToolName = toolName;
+      trace.requiredFirstToolStatus = status;
+      if (typeof queryChars === "number" && Number.isFinite(queryChars) && queryChars >= 0) {
+        trace.requiredFirstToolQueryChars = Math.round(queryChars);
+      }
+      if (inputSource) {
+        trace.requiredFirstToolInputSource = inputSource;
+      }
+      if (warning) {
+        trace.warning = warning;
+      }
+      if (error) {
+        trace.requiredFirstToolError = error;
+      }
+      return publish();
+    },
+    markSummarizerAttempted() {
+      trace.summarizerAttempted = true;
+      return publish();
+    },
+    markSummarizerEmpty(warning = "memory_only_summarizer_empty") {
+      trace.summarizerAttempted = true;
+      trace.summarizerEmpty = true;
+      trace.warning = warning;
+      return publish();
+    },
     markReturn() {
       const elapsedMs = Math.max(0, now() - startedAt);
       trace.returnMs = elapsedMs;
@@ -638,8 +677,8 @@ export function resolveMemoryOnlyRequiredFirstToolName(params: {
   if (params.embeddedMode !== "memory-only") {
     throw new Error("requiredFirstToolName is only supported for embeddedMode=memory-only");
   }
-  if (requested !== "memory_recall") {
-    throw new Error("memory-only requiredFirstToolName must be memory_recall");
+  if (requested !== "memory_recall" && requested !== "memory_search") {
+    throw new Error("memory-only requiredFirstToolName must be memory_recall or memory_search");
   }
   const allowSet = new Set((params.toolsAllow ?? []).map((name) => normalizeToolName(name)));
   if (!allowSet.has(requested)) {
@@ -688,6 +727,214 @@ export function shouldRetryMemoryOnlyZeroToolResult(params: {
     (params.memoryToolCalls ?? 0) === 0 &&
     (params.zeroToolRetryCount ?? 0) === 0,
   );
+}
+
+export function findMemoryOnlyRequiredFirstTool(params: {
+  tools: AnyAgentTool[];
+  requiredFirstToolName?: RequiredMemoryOnlyFirstToolName;
+}): AnyAgentTool | undefined {
+  if (!params.requiredFirstToolName) {
+    return undefined;
+  }
+  const requiredName = normalizeToolName(params.requiredFirstToolName);
+  return params.tools.find((tool) => normalizeToolName(tool.name) === requiredName);
+}
+
+export function resolveMemoryOnlyRequiredFirstTool(params: {
+  tools: AnyAgentTool[];
+  requiredFirstToolName?: RequiredMemoryOnlyFirstToolName;
+}): { toolName?: RequiredMemoryOnlyFirstToolName; tool?: AnyAgentTool; fallbackFrom?: string } {
+  if (!params.requiredFirstToolName) {
+    return {};
+  }
+  const requiredTool = findMemoryOnlyRequiredFirstTool({
+    tools: params.tools,
+    requiredFirstToolName: params.requiredFirstToolName,
+  });
+  if (requiredTool) {
+    return { toolName: params.requiredFirstToolName, tool: requiredTool };
+  }
+  if (params.requiredFirstToolName === "memory_recall") {
+    const fallbackTool = findMemoryOnlyRequiredFirstTool({
+      tools: params.tools,
+      requiredFirstToolName: "memory_search",
+    });
+    if (fallbackTool) {
+      return {
+        toolName: "memory_search",
+        tool: fallbackTool,
+        fallbackFrom: "memory_recall",
+      };
+    }
+  }
+  return { toolName: params.requiredFirstToolName };
+}
+
+function extractMemoryOnlyToolResultText(result: unknown): string {
+  const record = result && typeof result === "object" ? (result as Record<string, unknown>) : null;
+  const content = Array.isArray(record?.content) ? record.content : [];
+  const parts: string[] = [];
+  for (const item of content) {
+    const itemRecord = item && typeof item === "object" ? (item as Record<string, unknown>) : null;
+    if (itemRecord?.type === "text" && typeof itemRecord.text === "string") {
+      const text = itemRecord.text.trim();
+      if (text) {
+        parts.push(text);
+      }
+    }
+  }
+  return parts.join("\n\n").trim();
+}
+
+function isMemoryOnlyRequiredFirstToolEmptyResult(result: unknown, text: string): boolean {
+  const record = result && typeof result === "object" ? (result as Record<string, unknown>) : null;
+  const details =
+    record?.details && typeof record.details === "object"
+      ? (record.details as Record<string, unknown>)
+      : null;
+  if (details && details.count === 0) {
+    return true;
+  }
+  if (isEmptyMemorySearchJsonText(text)) {
+    return true;
+  }
+  const normalized = text.trim().toLowerCase();
+  return (
+    !normalized ||
+    normalized === "none" ||
+    normalized.includes("no relevant memories found") ||
+    normalized.includes("no memories found")
+  );
+}
+
+function isEmptyMemorySearchJsonText(text: string): boolean {
+  const trimmed = text.trim();
+  if (!trimmed || !trimmed.startsWith("{")) {
+    return false;
+  }
+  try {
+    const parsed = JSON.parse(trimmed) as unknown;
+    const record =
+      parsed && typeof parsed === "object" ? (parsed as Record<string, unknown>) : null;
+    return Array.isArray(record?.results) && record.results.length === 0;
+  } catch {
+    return false;
+  }
+}
+
+export function resolveMemoryOnlyRequiredFirstToolInputTrace(params?: Record<string, unknown>): {
+  queryChars?: number;
+  inputSource: string;
+} {
+  const query = typeof params?.query === "string" ? params.query : undefined;
+  return {
+    ...(query !== undefined ? { queryChars: query.trim().length } : {}),
+    inputSource: query !== undefined ? "requiredFirstToolParams.query" : "prompt",
+  };
+}
+
+export async function executeMemoryOnlyRequiredFirstTool(params: {
+  tool: AnyAgentTool | undefined;
+  requiredFirstToolName?: RequiredMemoryOnlyFirstToolName;
+  toolParams?: Record<string, unknown>;
+  signal?: AbortSignal;
+  execute?: AnyAgentTool["execute"];
+}): Promise<
+  | {
+      status: "ok";
+      text: string;
+      result: unknown;
+    }
+  | {
+      status: "empty" | "missing" | "error";
+      text?: string;
+      result?: unknown;
+      error?: string;
+    }
+> {
+  if (!params.requiredFirstToolName) {
+    return { status: "missing", error: "required first tool was not configured" };
+  }
+  if (!params.tool) {
+    return { status: "missing", error: `${params.requiredFirstToolName} tool is unavailable` };
+  }
+  try {
+    const execute =
+      params.execute ??
+      ((...args: Parameters<AnyAgentTool["execute"]>) => params.tool!.execute(...args));
+    const result = await execute(
+      `memory-only-required-first-${params.requiredFirstToolName}`,
+      params.toolParams ?? {},
+      params.signal,
+    );
+    const text = extractMemoryOnlyToolResultText(result);
+    if (isMemoryOnlyRequiredFirstToolEmptyResult(result, text)) {
+      return { status: "empty", text, result };
+    }
+    return { status: "ok", text, result };
+  } catch (error) {
+    return { status: "error", error: formatErrorMessage(error) };
+  }
+}
+
+export function buildMemoryOnlyForcedRecallSummaryPrompt(params: {
+  prompt: string;
+  requiredFirstToolName: RequiredMemoryOnlyFirstToolName;
+  toolResultText: string;
+}): string {
+  return [
+    `The memory-only runner already called ${params.requiredFirstToolName} once.`,
+    "Use only this memory tool result to decide what context, if any, should be injected.",
+    "Return concise memory context or exactly NONE. Do not answer the user directly.",
+    "",
+    `${params.requiredFirstToolName} result:`,
+    params.toolResultText,
+    "",
+    "Original memory task:",
+    params.prompt,
+  ].join("\n");
+}
+
+export function resolveMemoryOnlyTerminalAssistantText(params: {
+  assistantText: string;
+  requiredFirstToolName?: RequiredMemoryOnlyFirstToolName;
+  requiredFirstToolStatus?: "ok" | "empty" | "missing" | "error";
+  summarizerAttempted?: boolean;
+  aborted?: boolean;
+  timedOut?: boolean;
+  promptError?: unknown;
+}): {
+  assistantText: string;
+  warning?: "memory_only_summarizer_empty" | "memory_only_summarizer_error";
+  clearPromptError?: boolean;
+} {
+  const assistantText = params.assistantText.trim();
+  if (assistantText) {
+    return { assistantText };
+  }
+  if (params.aborted || params.timedOut) {
+    return { assistantText: "" };
+  }
+  if (params.promptError) {
+    return {
+      assistantText: MEMORY_ONLY_EMPTY_REPLY_TEXT,
+      warning: "memory_only_summarizer_error",
+      clearPromptError: true,
+    };
+  }
+  if (!params.requiredFirstToolName || !params.requiredFirstToolStatus) {
+    return { assistantText: "" };
+  }
+  if (params.requiredFirstToolStatus !== "ok") {
+    return { assistantText: MEMORY_ONLY_EMPTY_REPLY_TEXT };
+  }
+  if (params.summarizerAttempted) {
+    return {
+      assistantText: MEMORY_ONLY_EMPTY_REPLY_TEXT,
+      warning: "memory_only_summarizer_empty",
+    };
+  }
+  return { assistantText: "" };
 }
 
 function createMemoryOnlyEmbeddedResourceLoader(systemPrompt: string): ResourceLoader {
@@ -770,6 +1017,12 @@ async function runMemoryOnlyEmbeddedAttempt(
     existingToolNames: new Set<string>(),
   });
   const effectiveTools = applyEmbeddedAttemptToolsAllow(resolvedTools, params.toolsAllow);
+  const requiredFirstToolResolution = resolveMemoryOnlyRequiredFirstTool({
+    tools: effectiveTools,
+    requiredFirstToolName,
+  });
+  const requiredFirstTool = requiredFirstToolResolution.tool;
+  const effectiveRequiredFirstToolName = requiredFirstToolResolution.toolName;
   params.prepStages.mark("memory-tools");
   const toolsEnabled = supportsModelTools(params.model);
   const emptyExplicitToolAllowlistError = buildEmptyExplicitToolAllowlistError({
@@ -868,9 +1121,10 @@ async function runMemoryOnlyEmbeddedAttempt(
   let promptErrorSource: EmbeddedRunAttemptResult["promptErrorSource"] = null;
   let assistantDeltaText = "";
   let finalAssistantPayloadText = "";
+  let requiredFirstToolStatus: "ok" | "empty" | "missing" | "error" | undefined;
+  let summarizerAttempted = false;
   let resolveCurrentPromptBoundary: (() => void) | undefined;
   let currentPromptBoundaryPromise: Promise<void> | undefined;
-  let currentPromptCompletionPromise: Promise<void> | undefined;
   const resetPromptBoundary = () => {
     currentPromptBoundaryPromise = new Promise<void>((resolve) => {
       resolveCurrentPromptBoundary = resolve;
@@ -978,50 +1232,95 @@ async function runMemoryOnlyEmbeddedAttempt(
     memoryOnlyTrace.mark("prompt_submitted");
     resetPromptBoundary();
     const promptPromise = abortable(session.prompt(prompt));
-    currentPromptCompletionPromise = promptPromise;
     promptPromise.catch(() => undefined);
     await Promise.race([promptPromise, currentPromptBoundaryPromise]);
   };
+  const requiredFirstToolInputTrace = resolveMemoryOnlyRequiredFirstToolInputTrace(
+    params.requiredFirstToolParams,
+  );
 
   try {
-    await promptOnce(
-      buildMemoryOnlyRequiredToolPrompt({
-        prompt: params.prompt,
-        requiredFirstToolName,
-      }),
-    );
-    const firstAssistant = findLastAssistantMessage(session.messages.slice());
-    const firstAssistantText =
-      readAssistantMessageText(firstAssistant) || assistantDeltaText.trim();
-    const traceAfterFirstPrompt = memoryOnlyTrace.snapshot();
-    if (
-      requiredFirstToolName &&
-      shouldRetryMemoryOnlyZeroToolResult({
-        requiredFirstToolName,
-        assistantText: firstAssistantText,
-        memoryToolCalls: traceAfterFirstPrompt.memoryToolCalls,
-        zeroToolRetryCount: traceAfterFirstPrompt.zeroToolRetryCount,
-      })
-    ) {
-      memoryOnlyTrace.markZeroToolRetry();
-      // `message_end` lets memory-only runs return promptly, but pi keeps
-      // `isStreaming` true until prompt cleanup completes. Wait before issuing
-      // the retry so the SDK does not reject the second prompt as concurrent.
-      await currentPromptCompletionPromise;
+    if (requiredFirstToolName) {
+      if (!requiredFirstTool) {
+        requiredFirstToolStatus = "missing";
+        memoryOnlyTrace.markRequiredFirstTool({
+          toolName: requiredFirstToolName,
+          status: "missing",
+          warning: "required_memory_recall_missing",
+          error: `${requiredFirstToolName} tool is unavailable`,
+          ...requiredFirstToolInputTrace,
+        });
+      } else {
+        const toolNameForCall = effectiveRequiredFirstToolName ?? requiredFirstToolName;
+        memoryOnlyTrace.markMemoryToolCall(toolNameForCall);
+        const forcedRecall = await abortable(
+          executeMemoryOnlyRequiredFirstTool({
+            tool: requiredFirstTool,
+            requiredFirstToolName: toolNameForCall,
+            toolParams: params.requiredFirstToolParams ?? { query: params.prompt },
+            signal: params.runAbortController.signal,
+          }),
+        );
+        memoryOnlyTrace.markMemoryToolResult(toolNameForCall, forcedRecall.status === "error");
+        requiredFirstToolStatus = forcedRecall.status;
+        if (forcedRecall.status === "ok") {
+          memoryOnlyTrace.markRequiredFirstTool({
+            toolName: toolNameForCall,
+            status: "ok",
+            warning: requiredFirstToolResolution.fallbackFrom
+              ? `required_${requiredFirstToolResolution.fallbackFrom}_fallback_${toolNameForCall}`
+              : undefined,
+            ...requiredFirstToolInputTrace,
+          });
+          session.setActiveToolsByName([]);
+          summarizerAttempted = true;
+          memoryOnlyTrace.markSummarizerAttempted();
+          await promptOnce(
+            buildMemoryOnlyForcedRecallSummaryPrompt({
+              prompt: params.prompt,
+              requiredFirstToolName: toolNameForCall,
+              toolResultText: forcedRecall.text,
+            }),
+          );
+        } else {
+          memoryOnlyTrace.markRequiredFirstTool({
+            toolName: toolNameForCall,
+            status: forcedRecall.status,
+            warning:
+              forcedRecall.status === "empty"
+                ? `required_${toolNameForCall}_empty`
+                : `required_${toolNameForCall}_error`,
+            error: forcedRecall.error,
+            ...requiredFirstToolInputTrace,
+          });
+        }
+      }
+    } else {
+      summarizerAttempted = true;
+      memoryOnlyTrace.markSummarizerAttempted();
       await promptOnce(
-        buildMemoryOnlyZeroToolRetryPrompt({
+        buildMemoryOnlyRequiredToolPrompt({
           prompt: params.prompt,
           requiredFirstToolName,
         }),
       );
     }
-    if (requiredFirstToolName && (memoryOnlyTrace.snapshot().memoryToolCalls ?? 0) === 0) {
-      memoryOnlyTrace.markNoMemoryToolCall();
-    }
   } catch (err) {
-    promptError = err;
-    promptErrorSource = "prompt";
-    if (!timedOut) {
+    const failOpenPromptError =
+      !timedOut &&
+      !externalAbort &&
+      !isTimeoutError(err) &&
+      !isRunnerAbortError(err) &&
+      !params.runAbortController.signal.aborted;
+    if (failOpenPromptError) {
+      promptError = null;
+      promptErrorSource = null;
+      memoryOnlyTrace.markSummarizerEmpty("memory_only_summarizer_error");
+    } else {
+      promptError = err;
+      promptErrorSource = "prompt";
+    }
+    if (!timedOut && !failOpenPromptError) {
       memoryOnlyTrace.mark("error");
     }
   } finally {
@@ -1037,10 +1336,26 @@ async function runMemoryOnlyEmbeddedAttempt(
     finalAssistantPayloadText ||
     readAssistantMessageText(lastAssistant) ||
     assistantDeltaText.trim();
-  if (assistantText) {
+  const terminalAssistant = resolveMemoryOnlyTerminalAssistantText({
+    assistantText,
+    requiredFirstToolName,
+    requiredFirstToolStatus,
+    summarizerAttempted,
+    aborted,
+    timedOut,
+    promptError,
+  });
+  if (terminalAssistant.warning) {
+    memoryOnlyTrace.markSummarizerEmpty(terminalAssistant.warning);
+  }
+  if (terminalAssistant.clearPromptError) {
+    promptError = null;
+    promptErrorSource = null;
+  }
+  if (terminalAssistant.assistantText) {
     memoryOnlyTrace.mark("final_assistant_payload");
   }
-  const assistantTexts = assistantText ? [assistantText] : [];
+  const assistantTexts = terminalAssistant.assistantText ? [terminalAssistant.assistantText] : [];
   const lastAssistantUsage = normalizeUsage(
     (lastAssistant as { usage?: UsageLike } | undefined)?.usage,
   );

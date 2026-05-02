@@ -298,6 +298,7 @@ type QmdSearchPhaseDebug = {
   managerInitMs?: number;
   waitForPendingUpdateMs?: number;
   syncBeforeSearchMs?: number;
+  qmdSyncSkippedForActiveMemory?: boolean;
   mcporterDaemonStartMs?: number;
   mcporterCallMs?: number;
   directQmdCallMs?: number;
@@ -1155,6 +1156,7 @@ export class QmdMemoryManager implements MemorySearchManager {
     } else {
       phaseDebug.syncBeforeSearchMs = 0;
       phaseDebug.waitForPendingUpdateMs = 0;
+      phaseDebug.qmdSyncSkippedForActiveMemory = true;
     }
     const resultLimit = Math.min(
       this.qmd.limits.maxResults,

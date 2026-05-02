@@ -4,16 +4,20 @@ import type { OpenClawConfig } from "../../../config/config.js";
 import { appendBootstrapPromptWarning } from "../../bootstrap-budget.js";
 import { SYSTEM_PROMPT_CACHE_BOUNDARY } from "../../system-prompt-cache-boundary.js";
 import { buildAgentSystemPrompt } from "../../system-prompt.js";
+import type { AnyAgentTool } from "../../tools/common.js";
 import {
   buildContextEnginePromptCacheInfo,
   buildAfterTurnRuntimeContext,
   buildAfterTurnRuntimeContextFromUsage,
+  buildMemoryOnlyForcedRecallSummaryPrompt,
   buildMemoryOnlyRequiredToolPrompt,
   buildMemoryOnlyZeroToolRetryPrompt,
   composeSystemPromptWithHookContext,
   createMemoryOnlyEmbeddedTraceTracker,
   decodeHtmlEntitiesInObject,
+  executeMemoryOnlyRequiredFirstTool,
   applyEmbeddedAttemptToolsAllow,
+  findMemoryOnlyRequiredFirstTool,
   isMemoryOnlyEmbeddedToolsAllow,
   isPrimaryBootstrapRun,
   mergeOrphanedTrailingUserPrompt,
@@ -24,6 +28,9 @@ import {
   resolveEmbeddedAgentBaseStreamFn,
   resolveAttemptFsWorkspaceOnly,
   resolveEmbeddedAgentStreamFn,
+  resolveMemoryOnlyRequiredFirstTool,
+  resolveMemoryOnlyRequiredFirstToolInputTrace,
+  resolveMemoryOnlyTerminalAssistantText,
   resolveMemoryOnlyRequiredFirstToolName,
   resolveUnknownToolGuardThreshold,
   shouldRetryMemoryOnlyZeroToolResult,
@@ -160,6 +167,21 @@ describe("createMemoryOnlyEmbeddedTraceTracker", () => {
     );
   });
 
+  it("records memory-only summarizer telemetry", () => {
+    const tracker = createMemoryOnlyEmbeddedTraceTracker();
+
+    tracker.markSummarizerAttempted();
+    const trace = tracker.markSummarizerEmpty();
+
+    expect(trace).toEqual(
+      expect.objectContaining({
+        summarizerAttempted: true,
+        summarizerEmpty: true,
+        warning: "memory_only_summarizer_empty",
+      }),
+    );
+  });
+
   it("records timeout phase and memory tool errors", () => {
     let now = 0;
     const tracker = createMemoryOnlyEmbeddedTraceTracker({ now: () => now });
@@ -188,6 +210,39 @@ describe("createMemoryOnlyEmbeddedTraceTracker", () => {
 });
 
 describe("memory-only required first tool", () => {
+  function memoryRecallResult(text: string, count: number) {
+    return {
+      content: [{ type: "text" as const, text }],
+      details: { count },
+    };
+  }
+
+  function createMemoryRecallTool(
+    execute: AnyAgentTool["execute"] = async () =>
+      memoryRecallResult("Found 1 memories:\n\n1. likes ramen", 1),
+  ): AnyAgentTool {
+    return {
+      name: "memory_recall",
+      label: "Memory Recall",
+      description: "Recall memory",
+      parameters: {} as AnyAgentTool["parameters"],
+      execute,
+    };
+  }
+
+  function createMemorySearchTool(
+    execute: AnyAgentTool["execute"] = async () =>
+      memoryRecallResult("Found 1 memories:\n\n1. qmd result", 1),
+  ): AnyAgentTool {
+    return {
+      name: "memory_search",
+      label: "Memory Search",
+      description: "Search memory",
+      parameters: {} as AnyAgentTool["parameters"],
+      execute,
+    };
+  }
+
   it("accepts memory_recall when it is in the memory-only allowlist", () => {
     expect(
       resolveMemoryOnlyRequiredFirstToolName({
@@ -212,7 +267,7 @@ describe("memory-only required first tool", () => {
         toolsAllow: ["memory_recall", "memory_search", "memory_get"],
         requiredFirstToolName: "message",
       }),
-    ).toThrow("must be memory_recall");
+    ).toThrow("must be memory_recall or memory_search");
   });
 
   it("builds first-pass and zero-tool retry prompts", () => {
@@ -228,6 +283,205 @@ describe("memory-only required first tool", () => {
         requiredFirstToolName: "memory_recall",
       }),
     ).toContain("You returned without searching memory. Call memory_recall now");
+  });
+
+  it("finds the required memory_recall tool by normalized name", () => {
+    const recallTool = createMemoryRecallTool();
+
+    expect(
+      findMemoryOnlyRequiredFirstTool({
+        tools: [{ ...recallTool, name: "Memory_Recall" }],
+        requiredFirstToolName: "memory_recall",
+      })?.name,
+    ).toBe("Memory_Recall");
+    expect(
+      findMemoryOnlyRequiredFirstTool({
+        tools: [{ ...recallTool, name: "memory_search" }],
+        requiredFirstToolName: "memory_recall",
+      }),
+    ).toBeUndefined();
+  });
+
+  it("falls back from missing memory_recall to memory_search", () => {
+    const searchTool = createMemorySearchTool();
+
+    expect(
+      resolveMemoryOnlyRequiredFirstTool({
+        tools: [searchTool],
+        requiredFirstToolName: "memory_recall",
+      }),
+    ).toEqual({
+      toolName: "memory_search",
+      tool: searchTool,
+      fallbackFrom: "memory_recall",
+    });
+  });
+
+  it("keeps memory_recall preferred when both recall and search are available", () => {
+    const recallTool = createMemoryRecallTool();
+    const searchTool = createMemorySearchTool();
+
+    expect(
+      resolveMemoryOnlyRequiredFirstTool({
+        tools: [searchTool, recallTool],
+        requiredFirstToolName: "memory_recall",
+      }),
+    ).toEqual({
+      toolName: "memory_recall",
+      tool: recallTool,
+    });
+  });
+
+  it("reports missing only when neither recall nor search is available", () => {
+    expect(
+      resolveMemoryOnlyRequiredFirstTool({
+        tools: [],
+        requiredFirstToolName: "memory_recall",
+      }),
+    ).toEqual({ toolName: "memory_recall" });
+  });
+
+  it("executes required memory_recall exactly once with caller-provided params", async () => {
+    const execute = vi.fn<AnyAgentTool["execute"]>(async () =>
+      memoryRecallResult("Found 1 memories:\n\n1. likes ramen", 1),
+    );
+    const tool = createMemoryRecallTool(execute);
+
+    const result = await executeMemoryOnlyRequiredFirstTool({
+      tool,
+      requiredFirstToolName: "memory_recall",
+      toolParams: { query: "favorite food?" },
+    });
+
+    expect(result).toMatchObject({
+      status: "ok",
+      text: "Found 1 memories:\n\n1. likes ramen",
+    });
+    expect(execute).toHaveBeenCalledOnce();
+    expect(execute).toHaveBeenCalledWith(
+      "memory-only-required-first-memory_recall",
+      { query: "favorite food?" },
+      undefined,
+    );
+  });
+
+  it("executes fallback memory_search with caller-provided params", async () => {
+    const execute = vi.fn<AnyAgentTool["execute"]>(async () =>
+      memoryRecallResult("Found 1 memories:\n\n1. qmd result", 1),
+    );
+    const tool = createMemorySearchTool(execute);
+
+    const result = await executeMemoryOnlyRequiredFirstTool({
+      tool,
+      requiredFirstToolName: "memory_search",
+      toolParams: { query: "favorite food?" },
+    });
+
+    expect(result).toMatchObject({
+      status: "ok",
+      text: "Found 1 memories:\n\n1. qmd result",
+    });
+    expect(execute).toHaveBeenCalledOnce();
+    expect(execute).toHaveBeenCalledWith(
+      "memory-only-required-first-memory_search",
+      { query: "favorite food?" },
+      undefined,
+    );
+  });
+
+  it("classifies empty required memory_recall results without asking the model to retry", async () => {
+    const result = await executeMemoryOnlyRequiredFirstTool({
+      tool: createMemoryRecallTool(
+        vi.fn<AnyAgentTool["execute"]>(async () =>
+          memoryRecallResult("No relevant memories found.", 0),
+        ),
+      ),
+      requiredFirstToolName: "memory_recall",
+      toolParams: { query: "unknown" },
+    });
+
+    expect(result).toMatchObject({
+      status: "empty",
+      text: "No relevant memories found.",
+    });
+  });
+
+  it("classifies empty memory_search JSON results without asking the model to summarize", async () => {
+    const result = await executeMemoryOnlyRequiredFirstTool({
+      tool: createMemorySearchTool(
+        vi.fn<AnyAgentTool["execute"]>(async () => ({
+          content: [
+            {
+              type: "text" as const,
+              text: JSON.stringify({
+                results: [],
+                debug: { backendUsed: "qmd-direct-lexical", hits: 0 },
+              }),
+            },
+          ],
+          details: { debug: { backendUsed: "qmd-direct-lexical", hits: 0 } },
+        })),
+      ),
+      requiredFirstToolName: "memory_search",
+      toolParams: { query: "test" },
+    });
+
+    expect(result).toMatchObject({
+      status: "empty",
+    });
+  });
+
+  it("records required first tool query trace from caller-provided params", () => {
+    expect(
+      resolveMemoryOnlyRequiredFirstToolInputTrace({
+        query: "favorite food",
+        maxResults: 4,
+      }),
+    ).toEqual({
+      queryChars: 13,
+      inputSource: "requiredFirstToolParams.query",
+    });
+    expect(resolveMemoryOnlyRequiredFirstToolInputTrace()).toEqual({
+      inputSource: "prompt",
+    });
+  });
+
+  it("classifies missing and failed required memory_recall tools", async () => {
+    await expect(
+      executeMemoryOnlyRequiredFirstTool({
+        tool: undefined,
+        requiredFirstToolName: "memory_recall",
+      }),
+    ).resolves.toMatchObject({
+      status: "missing",
+      error: "memory_recall tool is unavailable",
+    });
+
+    await expect(
+      executeMemoryOnlyRequiredFirstTool({
+        tool: createMemoryRecallTool(
+          vi.fn(async () => {
+            throw new Error("recall backend failed");
+          }),
+        ),
+        requiredFirstToolName: "memory_recall",
+      }),
+    ).resolves.toMatchObject({
+      status: "error",
+      error: "recall backend failed",
+    });
+  });
+
+  it("builds a summarization prompt from the forced recall result", () => {
+    const prompt = buildMemoryOnlyForcedRecallSummaryPrompt({
+      prompt: "Original task",
+      requiredFirstToolName: "memory_recall",
+      toolResultText: "Found 1 memories:\n\n1. likes ramen",
+    });
+
+    expect(prompt).toContain("already called memory_recall once");
+    expect(prompt).toContain("Found 1 memories");
+    expect(prompt).toContain("Original task");
   });
 
   it("retries exactly the first zero-tool final response", () => {
@@ -255,6 +509,66 @@ describe("memory-only required first tool", () => {
         zeroToolRetryCount: 0,
       }),
     ).toBe(false);
+  });
+
+  it("returns internal NONE when forced recall is empty before summarization", () => {
+    expect(
+      resolveMemoryOnlyTerminalAssistantText({
+        assistantText: "",
+        requiredFirstToolName: "memory_recall",
+        requiredFirstToolStatus: "empty",
+      }),
+    ).toEqual({ assistantText: "NONE" });
+  });
+
+  it("returns internal NONE when summarization produces no assistant payload", () => {
+    expect(
+      resolveMemoryOnlyTerminalAssistantText({
+        assistantText: "",
+        requiredFirstToolName: "memory_recall",
+        requiredFirstToolStatus: "ok",
+        summarizerAttempted: true,
+      }),
+    ).toEqual({
+      assistantText: "NONE",
+      warning: "memory_only_summarizer_empty",
+    });
+  });
+
+  it("fails open as internal NONE for non-timeout summarizer errors", () => {
+    expect(
+      resolveMemoryOnlyTerminalAssistantText({
+        assistantText: "",
+        requiredFirstToolName: "memory_recall",
+        requiredFirstToolStatus: "ok",
+        summarizerAttempted: true,
+        promptError: new Error("provider returned no chunks"),
+      }),
+    ).toEqual({
+      assistantText: "NONE",
+      warning: "memory_only_summarizer_error",
+      clearPromptError: true,
+    });
+  });
+
+  it("does not synthesize NONE for timeout or abort terminal states", () => {
+    expect(
+      resolveMemoryOnlyTerminalAssistantText({
+        assistantText: "",
+        requiredFirstToolName: "memory_recall",
+        requiredFirstToolStatus: "ok",
+        summarizerAttempted: true,
+        timedOut: true,
+      }),
+    ).toEqual({ assistantText: "" });
+    expect(
+      resolveMemoryOnlyTerminalAssistantText({
+        assistantText: "",
+        requiredFirstToolName: "memory_recall",
+        requiredFirstToolStatus: "empty",
+        aborted: true,
+      }),
+    ).toEqual({ assistantText: "" });
   });
 });
 

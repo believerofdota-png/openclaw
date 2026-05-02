@@ -123,6 +123,13 @@ export type MemoryOnlyEmbeddedTrace = {
   memoryToolErrors?: number;
   zeroToolRetryCount?: number;
   warning?: string;
+  requiredFirstToolName?: string;
+  requiredFirstToolStatus?: "ok" | "empty" | "missing" | "error";
+  requiredFirstToolError?: string;
+  requiredFirstToolQueryChars?: number;
+  requiredFirstToolInputSource?: string;
+  summarizerAttempted?: boolean;
+  summarizerEmpty?: boolean;
 };
 
 export type EmbeddedRunLivenessState = "working" | "paused" | "blocked" | "abandoned";

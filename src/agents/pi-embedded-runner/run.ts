@@ -1090,6 +1090,7 @@ export async function runEmbeddedPiAgent(
             jobId: params.jobId,
             toolsAllow: params.toolsAllow,
             requiredFirstToolName: params.requiredFirstToolName,
+            requiredFirstToolParams: params.requiredFirstToolParams,
             ownerOnlyToolAllowlist: params.ownerOnlyToolAllowlist,
             disableMessageTool: params.disableMessageTool,
             forceMessageTool: params.forceMessageTool,

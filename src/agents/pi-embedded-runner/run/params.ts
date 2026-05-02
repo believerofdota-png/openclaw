@@ -124,7 +124,9 @@ export type RunEmbeddedPiAgentParams = {
   /** Optional tool allow-list; when set, only these tools are sent to the model. */
   toolsAllow?: string[];
   /** Internal memory-only hint: require the worker to try this memory tool before a final NONE. */
-  requiredFirstToolName?: "memory_recall";
+  requiredFirstToolName?: "memory_recall" | "memory_search";
+  /** Internal params for the required first memory-only tool call. */
+  requiredFirstToolParams?: Record<string, unknown>;
   /** Seen bootstrap truncation warning signatures for this session (once mode dedupe). */
   bootstrapPromptWarningSignaturesSeen?: string[];
   /** Last shown bootstrap truncation warning signature for this session. */

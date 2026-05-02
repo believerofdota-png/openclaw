@@ -2575,6 +2575,9 @@ describe("QmdMemoryManager", () => {
       backendUsed: "qmd-direct-lexical",
       searchMode: "search",
       toolName: "qmd.search",
+      waitForPendingUpdateMs: 0,
+      syncBeforeSearchMs: 0,
+      qmdSyncSkippedForActiveMemory: true,
     });
     await manager.close();
   });

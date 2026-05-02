@@ -45,6 +45,7 @@ const DEFAULT_PARTIAL_TRANSCRIPT_MAX_CHARS = 32_000;
 const DEFAULT_TRANSCRIPT_READ_MAX_LINES = 2_000;
 const DEFAULT_TRANSCRIPT_READ_MAX_BYTES = 50 * 1024 * 1024;
 const TIMEOUT_PARTIAL_DATA_GRACE_MS = 50;
+const MAX_ACTIVE_MEMORY_SEARCH_QUERY_CHARS = 480;
 
 const NO_RECALL_VALUES = new Set([
   "",
@@ -167,6 +168,7 @@ type ActiveMemorySearchDebug = {
   managerInitMs?: number;
   waitForPendingUpdateMs?: number;
   syncBeforeSearchMs?: number;
+  qmdSyncSkippedForActiveMemory?: boolean;
   mcporterDaemonStartMs?: number;
   mcporterCallMs?: number;
   directQmdCallMs?: number;
@@ -190,6 +192,13 @@ type ActiveMemorySearchDebug = {
   memoryToolResults?: number;
   memoryToolErrors?: number;
   zeroToolRetryCount?: number;
+  requiredFirstToolName?: string;
+  requiredFirstToolStatus?: string;
+  requiredFirstToolError?: string;
+  requiredFirstToolQueryChars?: number;
+  requiredFirstToolInputSource?: string;
+  summarizerAttempted?: boolean;
+  summarizerEmpty?: boolean;
   warning?: string;
   action?: string;
   error?: string;
@@ -1320,6 +1329,28 @@ function formatActiveMemoryTraceForLog(searchDebug: ActiveMemorySearchDebug | un
   if (warning) {
     parts.push(`warning=${warning}`);
   }
+  const requiredFirstTool = sanitizeDebugText(searchDebug.requiredFirstToolName ?? "");
+  if (requiredFirstTool) {
+    parts.push(`requiredFirstTool=${requiredFirstTool}`);
+  }
+  const requiredFirstStatus = sanitizeDebugText(searchDebug.requiredFirstToolStatus ?? "");
+  if (requiredFirstStatus) {
+    parts.push(`requiredFirstStatus=${requiredFirstStatus}`);
+  }
+  if (typeof searchDebug.requiredFirstToolQueryChars === "number") {
+    parts.push(
+      `requiredFirstToolQueryChars=${Math.max(
+        0,
+        Math.round(searchDebug.requiredFirstToolQueryChars),
+      )}`,
+    );
+  }
+  const requiredFirstInputSource = sanitizeDebugText(
+    searchDebug.requiredFirstToolInputSource ?? "",
+  );
+  if (requiredFirstInputSource) {
+    parts.push(`requiredFirstToolInputSource=${requiredFirstInputSource}`);
+  }
   for (const [label, value] of [
     ["setupMs", searchDebug.setupCompleteMs],
     ["promptMs", searchDebug.promptSubmittedMs],
@@ -1337,6 +1368,12 @@ function formatActiveMemoryTraceForLog(searchDebug: ActiveMemorySearchDebug | un
     if (typeof value === "number" && Number.isFinite(value)) {
       parts.push(`${label}=${Math.max(0, Math.round(value))}`);
     }
+  }
+  if (searchDebug.summarizerAttempted === true) {
+    parts.push("summarizerAttempted=true");
+  }
+  if (searchDebug.summarizerEmpty === true) {
+    parts.push("summarizerEmpty=true");
   }
   return parts.length > 0 ? ` ${parts.join(" ")}` : "";
 }
@@ -1369,6 +1406,9 @@ function buildPluginDebugLine(params: {
   const backendUsed = sanitizeDebugText(params.searchDebug?.backendUsed ?? "");
   if (backendUsed) {
     debugParts.push(`backendUsed=${backendUsed}`);
+  }
+  if (params.searchDebug?.qmdSyncSkippedForActiveMemory === true) {
+    debugParts.push("qmdSyncSkippedForActiveMemory=true");
   }
   for (const [label, value] of [
     ["managerOpenMs", params.searchDebug?.managerOpenMs],
@@ -1412,6 +1452,28 @@ function buildPluginDebugLine(params: {
   if (timeoutPhase) {
     debugParts.push(`timeoutPhase=${timeoutPhase}`);
   }
+  const requiredFirstTool = sanitizeDebugText(params.searchDebug?.requiredFirstToolName ?? "");
+  if (requiredFirstTool) {
+    debugParts.push(`requiredFirstTool=${requiredFirstTool}`);
+  }
+  const requiredFirstStatus = sanitizeDebugText(params.searchDebug?.requiredFirstToolStatus ?? "");
+  if (requiredFirstStatus) {
+    debugParts.push(`requiredFirstStatus=${requiredFirstStatus}`);
+  }
+  if (typeof params.searchDebug?.requiredFirstToolQueryChars === "number") {
+    debugParts.push(
+      `requiredFirstToolQueryChars=${Math.max(
+        0,
+        Math.round(params.searchDebug.requiredFirstToolQueryChars),
+      )}`,
+    );
+  }
+  const requiredFirstInputSource = sanitizeDebugText(
+    params.searchDebug?.requiredFirstToolInputSource ?? "",
+  );
+  if (requiredFirstInputSource) {
+    debugParts.push(`requiredFirstToolInputSource=${requiredFirstInputSource}`);
+  }
   for (const [label, value] of [
     ["setupMs", params.searchDebug?.setupCompleteMs],
     ["promptMs", params.searchDebug?.promptSubmittedMs],
@@ -1427,6 +1489,12 @@ function buildPluginDebugLine(params: {
     if (typeof value === "number" && Number.isFinite(value)) {
       debugParts.push(`${label}=${Math.max(0, Math.round(value))}`);
     }
+  }
+  if (params.searchDebug?.summarizerAttempted === true) {
+    debugParts.push("summarizerAttempted=true");
+  }
+  if (params.searchDebug?.summarizerEmpty === true) {
+    debugParts.push("summarizerEmpty=true");
   }
   const prefix = debugParts.join(" ");
   const warningAction =
@@ -1743,6 +1811,7 @@ function normalizeSearchDebug(value: unknown): ActiveMemorySearchDebug | undefin
     managerInitMs: numberField("managerInitMs"),
     waitForPendingUpdateMs: numberField("waitForPendingUpdateMs"),
     syncBeforeSearchMs: numberField("syncBeforeSearchMs"),
+    qmdSyncSkippedForActiveMemory: debug.qmdSyncSkippedForActiveMemory === true ? true : undefined,
     mcporterDaemonStartMs: numberField("mcporterDaemonStartMs"),
     mcporterCallMs: numberField("mcporterCallMs"),
     directQmdCallMs: numberField("directQmdCallMs"),
@@ -1766,6 +1835,13 @@ function normalizeSearchDebug(value: unknown): ActiveMemorySearchDebug | undefin
     memoryToolResults: numberField("memoryToolResults"),
     memoryToolErrors: numberField("memoryToolErrors"),
     zeroToolRetryCount: numberField("zeroToolRetryCount"),
+    requiredFirstToolName: normalizeOptionalString(debug.requiredFirstToolName),
+    requiredFirstToolStatus: normalizeOptionalString(debug.requiredFirstToolStatus),
+    requiredFirstToolError: normalizeOptionalString(debug.requiredFirstToolError),
+    requiredFirstToolQueryChars: numberField("requiredFirstToolQueryChars"),
+    requiredFirstToolInputSource: normalizeOptionalString(debug.requiredFirstToolInputSource),
+    summarizerAttempted: debug.summarizerAttempted === true ? true : undefined,
+    summarizerEmpty: debug.summarizerEmpty === true ? true : undefined,
     warning: normalizeOptionalString(debug.warning) ?? normalizeOptionalString(debug.reason),
     action: normalizeOptionalString(debug.action),
     error: normalizeOptionalString(debug.error),
@@ -1780,6 +1856,7 @@ function normalizeSearchDebug(value: unknown): ActiveMemorySearchDebug | undefin
     typeof normalized.managerInitMs === "number" ||
     typeof normalized.waitForPendingUpdateMs === "number" ||
     typeof normalized.syncBeforeSearchMs === "number" ||
+    normalized.qmdSyncSkippedForActiveMemory ||
     typeof normalized.mcporterDaemonStartMs === "number" ||
     typeof normalized.mcporterCallMs === "number" ||
     typeof normalized.directQmdCallMs === "number" ||
@@ -1803,6 +1880,13 @@ function normalizeSearchDebug(value: unknown): ActiveMemorySearchDebug | undefin
     typeof normalized.memoryToolResults === "number" ||
     typeof normalized.memoryToolErrors === "number" ||
     typeof normalized.zeroToolRetryCount === "number" ||
+    normalized.requiredFirstToolName ||
+    normalized.requiredFirstToolStatus ||
+    normalized.requiredFirstToolError ||
+    typeof normalized.requiredFirstToolQueryChars === "number" ||
+    normalized.requiredFirstToolInputSource ||
+    normalized.summarizerAttempted ||
+    normalized.summarizerEmpty ||
     normalized.warning ||
     normalized.action ||
     normalized.error
@@ -2005,6 +2089,30 @@ function normalizeActiveSummary(rawReply: string): string | null {
   return singleLine;
 }
 
+function isActiveMemoryErrorPayload(payload: unknown): boolean {
+  const record = asRecord(payload);
+  if (!record) {
+    return false;
+  }
+  if (record.isError === true) {
+    return true;
+  }
+  const text = normalizeOptionalString(record.text);
+  return Boolean(text && /Agent couldn't generate a response|Please try again/i.test(text));
+}
+
+function readSubagentRawReplyFromPayloads(payloads: unknown): string {
+  if (!Array.isArray(payloads)) {
+    return "";
+  }
+  return payloads
+    .filter((payload) => !isActiveMemoryErrorPayload(payload))
+    .map((payload) => asRecord(payload)?.text?.toString().trim() ?? "")
+    .filter(Boolean)
+    .join("\n")
+    .trim();
+}
+
 function truncateSummary(summary: string, maxSummaryChars: number): string {
   const trimmed = summary.trim();
   if (trimmed.length <= maxSummaryChars) {
@@ -2103,6 +2211,83 @@ function buildQuery(params: {
     "Latest user message:",
     latest,
   ].join("\n");
+}
+
+function stripExternalUntrustedBlocks(text: string): string {
+  return text.replace(
+    /<<<EXTERNAL_UNTRUSTED_CONTENT\b[^>]*>>>[\s\S]*?<<<END_EXTERNAL_UNTRUSTED_CONTENT\b[^>]*>>>/g,
+    " ",
+  );
+}
+
+function stripJsonFences(text: string): string {
+  return text.replace(/```(?:json)?\s*[\s\S]*?```/gi, " ");
+}
+
+function stripActiveMemoryXmlBlocks(text: string): string {
+  return text.replace(/<active_memory_plugin>[\s\S]*?<\/active_memory_plugin>/gi, " ");
+}
+
+function normalizeSearchQueryText(text: string): string {
+  return text
+    .split("\n")
+    .map((line) => line.trim())
+    .filter((line) => {
+      if (!line) {
+        return false;
+      }
+      if (/^(conversation info|sender|untrusted context)\b/i.test(line)) {
+        return false;
+      }
+      if (/^(source: external|---|untrusted discord message body)$/i.test(line)) {
+        return false;
+      }
+      if (/^⚠️?\s*Agent couldn't generate a response/i.test(line)) {
+        return false;
+      }
+      if (/^Please try again\.?$/i.test(line)) {
+        return false;
+      }
+      return true;
+    })
+    .join(" ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function clampSearchQuery(text: string): string {
+  const normalized = text.replace(/\s+/g, " ").trim();
+  return normalized.length > MAX_ACTIVE_MEMORY_SEARCH_QUERY_CHARS
+    ? normalized.slice(0, MAX_ACTIVE_MEMORY_SEARCH_QUERY_CHARS).trim()
+    : normalized;
+}
+
+function buildSearchQuery(params: {
+  latestUserMessage: string;
+  recentTurns?: ActiveRecallRecentTurn[];
+}): string {
+  const latest = clampSearchQuery(
+    normalizeSearchQueryText(
+      stripActiveMemoryXmlBlocks(
+        stripJsonFences(stripExternalUntrustedBlocks(params.latestUserMessage)),
+      ),
+    ),
+  );
+  if (latest.length >= 12 || !params.recentTurns?.length) {
+    return latest || clampSearchQuery(params.latestUserMessage);
+  }
+  const previousUser = [...params.recentTurns]
+    .toReversed()
+    .find((turn) => turn.role === "user" && turn.text.trim() !== params.latestUserMessage.trim());
+  if (!previousUser) {
+    return latest || clampSearchQuery(params.latestUserMessage);
+  }
+  const context = clampSearchQuery(
+    normalizeSearchQueryText(stripRecalledContextNoise(previousUser.text)),
+  )
+    .slice(0, 120)
+    .trim();
+  return clampSearchQuery(context ? `${context} ${latest}` : latest);
 }
 
 function extractTextContent(content: unknown): string {
@@ -2273,6 +2458,7 @@ async function runRecallSubagent(params: {
   messageProvider?: string;
   channelId?: string;
   query: string;
+  searchQuery: string;
   currentModelProviderId?: string;
   currentModelId?: string;
   modelRef?: { provider: string; model: string };
@@ -2368,6 +2554,7 @@ async function runRecallSubagent(params: {
         embeddedMode: "memory-only",
         toolsAllow: ["memory_recall", "memory_search", "memory_get"],
         requiredFirstToolName: "memory_recall",
+        requiredFirstToolParams: { query: params.searchQuery, maxResults: 4 },
         disableMessageTool: true,
         bootstrapContextMode: "lightweight",
         verboseLevel: "off",
@@ -2397,11 +2584,7 @@ async function runRecallSubagent(params: {
         abortErr.name = "AbortError";
         throw abortErr;
       }
-      const rawReply = (result.payloads ?? [])
-        .map((payload) => payload.text?.trim() ?? "")
-        .filter(Boolean)
-        .join("\n")
-        .trim();
+      const rawReply = readSubagentRawReplyFromPayloads(result.payloads);
       const searchDebug =
         (await readActiveMemorySearchDebug(sessionFile)) ??
         readActiveMemorySearchDebugFromRunResult(result);
@@ -2450,6 +2633,7 @@ async function maybeResolveActiveRecall(params: {
   messageProvider?: string;
   channelId?: string;
   query: string;
+  searchQuery: string;
   currentModelProviderId?: string;
   currentModelId?: string;
 }): Promise<ActiveRecallResult> {
@@ -2527,7 +2711,9 @@ async function maybeResolveActiveRecall(params: {
 
   if (params.config.logging) {
     params.api.logger.info?.(
-      `${logPrefix} start timeoutMs=${String(params.config.timeoutMs)} queryChars=${String(params.query.length)}`,
+      `${logPrefix} start timeoutMs=${String(params.config.timeoutMs)} queryChars=${String(
+        params.query.length,
+      )} searchQueryChars=${String(params.searchQuery.length)}`,
     );
   }
 
@@ -2867,10 +3053,15 @@ export default definePluginEntry({
             });
             return undefined;
           }
+          const recentTurns = extractRecentTurns(event.messages);
           const query = buildQuery({
             latestUserMessage: event.prompt,
-            recentTurns: extractRecentTurns(event.messages),
+            recentTurns,
             config,
+          });
+          const searchQuery = buildSearchQuery({
+            latestUserMessage: event.prompt,
+            recentTurns,
           });
           const result = await maybeResolveActiveRecall({
             api,
@@ -2881,6 +3072,7 @@ export default definePluginEntry({
             messageProvider: ctx.messageProvider,
             channelId: ctx.channelId,
             query,
+            searchQuery,
             currentModelProviderId: ctx.modelProviderId,
             currentModelId: ctx.modelId,
           });
