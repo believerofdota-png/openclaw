@@ -48,6 +48,7 @@ Docs: https://docs.openclaw.ai
 
 ### Fixes
 
+- Memory/LanceDB: reject OpenClaw-injected envelope metadata (Conversation info, Sender, Thread starter, Replied message, Forwarded message, Chat history, Untrusted context, active-turn-recovery boilerplate, leading timestamp prefix, and `[media attached: ...]` annotations) from auto-capture and auto-recall, sanitize user text before `shouldCapture`, overfetch and filter recall results, and strip media-attached annotations before HTML-escaping so old memories cannot be re-parsed as live media references. (#73787) Thanks @amittell.
 - Codex/app-server: resolve managed binaries from bundled `dist` chunks and from the `@openai/codex` package bin when installs do not provide a nearby `.bin/codex` shim, avoiding false missing-binary startup failures.
 - Plugins/source checkout: discover source-only plugins such as Codex from the `extensions/*` workspace while using npm package excludes as the packaged-core boundary, removing the stale core-bundle metadata path.
 - Plugins/ClawHub: install ClawPack artifacts from the explicit npm-pack `.tgz` resolver path and persist artifact kind, npm integrity, shasum, and tarball metadata for update and diagnostics flows. Thanks @vincentkoc.
