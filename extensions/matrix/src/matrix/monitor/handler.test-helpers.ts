@@ -17,6 +17,7 @@ const DEFAULT_ROUTE = {
 type MatrixHandlerTestHarnessOptions = {
   accountId?: string;
   cfg?: unknown;
+  liveCfg?: unknown;
   client?: Partial<MatrixClient>;
   runtime?: RuntimeEnv;
   logger?: RuntimeLogger;
@@ -186,7 +187,7 @@ export function createMatrixHandlerTestHarness(
     } as never,
     core: {
       config: {
-        current: () => cfgForHandler,
+        current: () => options.liveCfg ?? cfgForHandler,
       },
       channel: {
         pairing: {
