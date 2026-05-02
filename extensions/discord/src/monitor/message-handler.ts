@@ -72,7 +72,7 @@ function startAcceptedTypingFeedback(params: {
 }): DiscordReplyTypingFeedback | undefined {
   const { ctx, createFeedback } = params;
   if (shouldSkipInitialTypingSignal(createFeedback) || ctx.abortSignal?.aborted) {
-    return;
+    return undefined;
   }
   if (ctx.replyTypingFeedback) {
     void ctx.replyTypingFeedback.onReplyStart().catch((err) => {
