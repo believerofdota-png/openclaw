@@ -811,7 +811,7 @@ describe("dispatchReplyFromConfig", () => {
     replyMediaPathMocks.createReplyMediaPathNormalizer.mockReturnValue(
       async (payload: ReplyPayload) => payload,
     );
-    runtimePluginMocks.ensureRuntimePluginsLoaded.mockClear();
+    runtimePluginMocks.ensureRuntimePluginsLoaded.mockReset();
   });
 
   it("loads runtime plugins before reading inbound hook state", async () => {
@@ -833,6 +833,55 @@ describe("dispatchReplyFromConfig", () => {
     expect(runtimePluginMocks.ensureRuntimePluginsLoaded.mock.invocationCallOrder[0]).toBeLessThan(
       hookMocks.runner.hasHooks.mock.invocationCallOrder[0],
     );
+  });
+
+  it("loads runtime plugins before resolving harness source-delivery defaults", async () => {
+    setNoAbort();
+    const cfg = emptyConfig;
+    runtimePluginMocks.ensureRuntimePluginsLoaded.mockImplementationOnce(() => {
+      registerAgentHarness({
+        id: "codex",
+        label: "Codex",
+        deliveryDefaults: { sourceVisibleReplies: "message_tool" },
+        supports: () => ({ supported: true, priority: 100 }),
+        runAttempt: vi.fn(async () => ({}) as never),
+      });
+    });
+    sessionStoreMocks.currentEntry = {
+      sessionId: "s1",
+      updatedAt: 0,
+      agentHarnessId: "codex",
+      sendPolicy: "allow",
+    };
+    const dispatcher = createDispatcher();
+    const mode = vi.fn();
+    const replyResolver = vi.fn(async (_ctx: MsgContext, opts?: GetReplyOptions) => {
+      expect(opts?.sourceReplyDeliveryMode).toBe("message_tool_only");
+      return { text: "private final" } satisfies ReplyPayload;
+    });
+
+    const result = await dispatchReplyFromConfig({
+      ctx: buildTestCtx({
+        ChatType: "direct",
+        Provider: "telegram",
+        Surface: "telegram",
+        SessionKey: "agent:main:main",
+      }),
+      cfg,
+      dispatcher,
+      replyResolver,
+      replyOptions: {
+        onSourceReplyDeliveryMode: mode,
+      },
+    });
+
+    expect(replyResolver).toHaveBeenCalledTimes(1);
+    expect(mode).toHaveBeenCalledWith("message_tool_only");
+    expect(runtimePluginMocks.ensureRuntimePluginsLoaded.mock.invocationCallOrder[0]).toBeLessThan(
+      mode.mock.invocationCallOrder[0],
+    );
+    expect(result.queuedFinal).toBe(false);
+    expect(dispatcher.sendFinalReply).not.toHaveBeenCalled();
   });
 
   it("does not route when Provider matches OriginatingChannel (even if Surface is missing)", async () => {
@@ -2608,6 +2657,84 @@ describe("dispatchReplyFromConfig", () => {
     });
 
     expect(replyResolver).toHaveBeenCalledTimes(1);
+  });
+
+  it("notifies message-tool-only delivery mode before duplicate inbound returns", async () => {
+    setNoAbort();
+    const cfg = emptyConfig;
+    const ctx = buildTestCtx({
+      Provider: "telegram",
+      Surface: "telegram",
+      ChatType: "channel",
+      To: "telegram:chat:123",
+      MessageSid: "msg-tool-only-duplicate",
+      SessionKey: "agent:main:telegram:channel:123",
+    });
+    const replyResolver = vi.fn(async () => ({ text: "hi" }) as ReplyPayload);
+    const firstMode = vi.fn();
+    const duplicateMode = vi.fn();
+
+    await dispatchReplyFromConfig({
+      ctx,
+      cfg,
+      dispatcher: createDispatcher(),
+      replyResolver,
+      replyOptions: {
+        onSourceReplyDeliveryMode: firstMode,
+      },
+    });
+    await dispatchReplyFromConfig({
+      ctx,
+      cfg,
+      dispatcher: createDispatcher(),
+      replyResolver,
+      replyOptions: {
+        onSourceReplyDeliveryMode: duplicateMode,
+      },
+    });
+
+    expect(replyResolver).toHaveBeenCalledTimes(1);
+    expect(firstMode).toHaveBeenCalledWith("message_tool_only");
+    expect(duplicateMode).toHaveBeenCalledWith("message_tool_only");
+  });
+
+  it("notifies automatic delivery mode before duplicate inbound returns when message tool is unavailable", async () => {
+    setNoAbort();
+    const cfg = { tools: { allow: ["read"] } } as OpenClawConfig;
+    const ctx = buildTestCtx({
+      Provider: "telegram",
+      Surface: "telegram",
+      ChatType: "channel",
+      To: "telegram:chat:123",
+      MessageSid: "msg-tool-unavailable-duplicate",
+      SessionKey: "agent:main:telegram:channel:123",
+    });
+    const replyResolver = vi.fn(async () => ({ text: "visible fallback" }) as ReplyPayload);
+    const firstMode = vi.fn();
+    const duplicateMode = vi.fn();
+
+    await dispatchReplyFromConfig({
+      ctx,
+      cfg,
+      dispatcher: createDispatcher(),
+      replyResolver,
+      replyOptions: {
+        onSourceReplyDeliveryMode: firstMode,
+      },
+    });
+    await dispatchReplyFromConfig({
+      ctx,
+      cfg,
+      dispatcher: createDispatcher(),
+      replyResolver,
+      replyOptions: {
+        onSourceReplyDeliveryMode: duplicateMode,
+      },
+    });
+
+    expect(replyResolver).toHaveBeenCalledTimes(1);
+    expect(firstMode).toHaveBeenCalledWith("automatic");
+    expect(duplicateMode).toHaveBeenCalledWith("automatic");
   });
 
   it("keeps local discord exec approval tool prompts when the native runtime is inactive", async () => {

@@ -153,6 +153,8 @@ export type GetReplyOptions = {
    * output private; visible channel output must come from the message tool.
    */
   sourceReplyDeliveryMode?: SourceReplyDeliveryMode;
+  /** Notifies channel adapters after source reply delivery mode is resolved. */
+  onSourceReplyDeliveryMode?: (mode: SourceReplyDeliveryMode) => void;
   disableBlockStreaming?: boolean;
   /** Timeout for block reply delivery (ms). */
   blockReplyTimeoutMs?: number;
