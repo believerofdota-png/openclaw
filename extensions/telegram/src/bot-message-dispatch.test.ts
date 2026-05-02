@@ -3006,6 +3006,79 @@ describe("dispatchTelegramMessage draft streaming", () => {
     expect(deliveredReplies?.[0]?.text?.trim()).not.toBe("NO_REPLY");
   });
 
+  it("does not add silent-reply fallback when source delivery is message-tool-only", async () => {
+    const draftStream = createDraftStream(999);
+    createTelegramDraftStream.mockReturnValue(draftStream);
+    dispatchReplyWithBufferedBlockDispatcher.mockImplementationOnce(async (params) => {
+      params.replyOptions?.onSourceReplyDeliveryMode?.("message_tool_only");
+      return {
+        queuedFinal: false,
+        counts: { block: 0, final: 0, tool: 0 },
+      };
+    });
+
+    await dispatchWithContext({
+      context: createContext({
+        ctxPayload: {
+          SessionKey: "agent:main:telegram:direct:123",
+        } as unknown as TelegramMessageContext["ctxPayload"],
+      }),
+    });
+
+    expect(deliverReplies).not.toHaveBeenCalled();
+    expect(draftStream.clear).toHaveBeenCalledTimes(1);
+  });
+
+  it("clears simple ack reaction after message-tool-only suppressed delivery", async () => {
+    const draftStream = createDraftStream(999);
+    const reactionApi = vi.fn(async () => true);
+    createTelegramDraftStream.mockReturnValue(draftStream);
+    dispatchReplyWithBufferedBlockDispatcher.mockImplementationOnce(async (params) => {
+      params.replyOptions?.onSourceReplyDeliveryMode?.("message_tool_only");
+      return {
+        queuedFinal: false,
+        counts: { block: 0, final: 0, tool: 0 },
+      };
+    });
+
+    await dispatchWithContext({
+      context: createContext({
+        ackReactionPromise: Promise.resolve(true),
+        reactionApi: reactionApi as never,
+        removeAckAfterReply: true,
+        ctxPayload: {
+          SessionKey: "agent:main:telegram:direct:123",
+        } as unknown as TelegramMessageContext["ctxPayload"],
+      }),
+    });
+
+    await vi.waitFor(() => {
+      expect(reactionApi).toHaveBeenCalledWith(123, 456, []);
+    });
+    expect(deliverReplies).not.toHaveBeenCalled();
+    expect(draftStream.clear).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not add error fallback when source delivery is message-tool-only", async () => {
+    const draftStream = createDraftStream(999);
+    createTelegramDraftStream.mockReturnValue(draftStream);
+    dispatchReplyWithBufferedBlockDispatcher.mockImplementationOnce(async (params) => {
+      params.replyOptions?.onSourceReplyDeliveryMode?.("message_tool_only");
+      throw new Error("tool-only dispatch failed");
+    });
+
+    await dispatchWithContext({
+      context: createContext({
+        ctxPayload: {
+          SessionKey: "agent:main:telegram:direct:123",
+        } as unknown as TelegramMessageContext["ctxPayload"],
+      }),
+    });
+
+    expect(deliverReplies).not.toHaveBeenCalled();
+    expect(draftStream.clear).toHaveBeenCalledTimes(1);
+  });
+
   it("does not add silent-reply fallback after visible block delivery", async () => {
     const draftStream = createDraftStream(999);
     createTelegramDraftStream.mockReturnValue(draftStream);
@@ -4200,6 +4273,40 @@ describe("dispatchTelegramMessage draft streaming", () => {
     });
     expect(statusReactionController.setDone).not.toHaveBeenCalled();
     expect(reactionApi).not.toHaveBeenCalledWith(123, 456, []);
+  });
+
+  it("auto-labels first DM topic after message-tool-only suppressed delivery", async () => {
+    const draftStream = createDraftStream(999);
+    createTelegramDraftStream.mockReturnValue(draftStream);
+    loadSessionStore.mockReturnValue({ s1: {} });
+    const bot = createBot();
+    dispatchReplyWithBufferedBlockDispatcher.mockImplementationOnce(async (params) => {
+      params.replyOptions?.onSourceReplyDeliveryMode?.("message_tool_only");
+      return {
+        queuedFinal: false,
+        counts: { block: 0, final: 0, tool: 0 },
+      };
+    });
+
+    await dispatchWithContext({
+      bot,
+      context: createContext({
+        ctxPayload: {
+          SessionKey: "s1",
+          RawBody: "Need help with invoices",
+        } as TelegramMessageContext["ctxPayload"],
+      }),
+    });
+
+    await vi.waitFor(() => {
+      expect(generateTopicLabel).toHaveBeenCalledWith(
+        expect.objectContaining({
+          userMessage: "Need help with invoices",
+        }),
+      );
+      expect(bot.api.editForumTopic).toHaveBeenCalledWith(123, 777, { name: "Topic label" });
+    });
+    expect(deliverReplies).not.toHaveBeenCalled();
   });
 
   it("uses resolved DM config for auto-topic-label overrides", async () => {

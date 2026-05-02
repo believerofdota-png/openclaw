@@ -5,7 +5,10 @@ import {
   logTypingFailure,
   removeAckReactionAfterReply,
 } from "openclaw/plugin-sdk/channel-feedback";
-import { createChannelReplyPipeline } from "openclaw/plugin-sdk/channel-reply-pipeline";
+import {
+  createChannelReplyPipeline,
+  type SourceReplyDeliveryMode,
+} from "openclaw/plugin-sdk/channel-reply-pipeline";
 import {
   resolveChannelStreamingBlockEnabled,
   resolveChannelStreamingPreviewToolProgress,
@@ -307,6 +310,26 @@ export const dispatchTelegramMessage = async ({
       await sleepWithAbort(statusReactionTiming.errorHoldMs);
     }
     await statusReactionController.restoreInitial();
+  };
+  const removeSimpleAckReactionAfterReply = () => {
+    removeAckReactionAfterReply({
+      removeAfterReply: removeAckAfterReply,
+      ackReactionPromise,
+      ackReactionValue: ackReactionPromise ? "ack" : null,
+      remove: () =>
+        (reactionApi?.(chatId, msg.message_id ?? 0, []) ?? Promise.resolve()).then(() => {}),
+      onError: (err) => {
+        if (!msg.message_id) {
+          return;
+        }
+        logAckFailure({
+          log: logVerbose,
+          channel: "telegram",
+          target: `${chatId}/${msg.message_id}`,
+          error: err,
+        });
+      },
+    });
   };
   const dispatchFenceKey = resolveTelegramAbortFenceKey({
     ctxPayload,
@@ -665,9 +688,55 @@ export const dispatchTelegramMessage = async ({
   const silentErrorReplies = telegramCfg.silentErrorReplies === true;
   const isDmTopic = !isGroup && threadSpec.scope === "dm" && threadSpec.id != null;
   let queuedFinal = false;
+  let sourceReplyDeliveryMode: SourceReplyDeliveryMode | undefined;
   let hadErrorReplyFailureOrSkip = false;
   let isFirstTurnInSession = false;
   let dispatchError: unknown;
+  let autoTopicRenameStarted = false;
+  const maybeAutoRenameDmTopic = () => {
+    if (!isDmTopic || !isFirstTurnInSession || autoTopicRenameStarted) {
+      return;
+    }
+    const userMessage = (ctxPayload.RawBody ?? ctxPayload.Body ?? "").slice(0, 500);
+    if (!userMessage.trim()) {
+      return;
+    }
+    const agentDir = resolveAgentDir(cfg, route.agentId);
+    const directAutoTopicLabel =
+      !isGroup && groupConfig && "autoTopicLabel" in groupConfig
+        ? groupConfig.autoTopicLabel
+        : undefined;
+    const accountAutoTopicLabel = telegramCfg?.autoTopicLabel;
+    const autoTopicConfig = resolveAutoTopicLabelConfig(
+      directAutoTopicLabel,
+      accountAutoTopicLabel,
+    );
+    if (!autoTopicConfig) {
+      return;
+    }
+    autoTopicRenameStarted = true;
+    const topicThreadId = threadSpec.id!;
+    void (async () => {
+      try {
+        const label = await generateTopicLabel({
+          userMessage,
+          prompt: autoTopicConfig.prompt,
+          cfg,
+          agentId: route.agentId,
+          agentDir,
+        });
+        if (!label) {
+          logVerbose("auto-topic-label: LLM returned empty label");
+          return;
+        }
+        logVerbose(`auto-topic-label: generated label (len=${label.length})`);
+        await bot.api.editForumTopic(chatId, topicThreadId, { name: label });
+        logVerbose(`auto-topic-label: renamed topic ${chatId}/${topicThreadId}`);
+      } catch (err) {
+        logVerbose(`auto-topic-label: failed: ${formatErrorMessage(err)}`);
+      }
+    })();
+  };
 
   try {
     const sticker = ctxPayload.Sticker;
@@ -1162,6 +1231,9 @@ export const dispatchTelegramMessage = async ({
                       }
                     : undefined,
                   onModelSelected,
+                  onSourceReplyDeliveryMode: (mode) => {
+                    sourceReplyDeliveryMode = mode;
+                  },
                 },
               }),
           }),
@@ -1259,34 +1331,19 @@ export const dispatchTelegramMessage = async ({
         },
       );
     } else {
-      removeAckReactionAfterReply({
-        removeAfterReply: removeAckAfterReply,
-        ackReactionPromise,
-        ackReactionValue: ackReactionPromise ? "ack" : null,
-        remove: () =>
-          (reactionApi?.(chatId, msg.message_id ?? 0, []) ?? Promise.resolve()).then(() => {}),
-        onError: (err) => {
-          if (!msg.message_id) {
-            return;
-          }
-          logAckFailure({
-            log: logVerbose,
-            channel: "telegram",
-            target: `${chatId}/${msg.message_id}`,
-            error: err,
-          });
-        },
-      });
+      removeSimpleAckReactionAfterReply();
     }
     clearGroupHistory();
     return;
   }
   let sentFallback = false;
   const deliverySummary = deliveryState.snapshot();
+  const automaticSourceDeliverySuppressed = sourceReplyDeliveryMode === "message_tool_only";
   if (
-    dispatchError ||
-    (!deliverySummary.delivered &&
-      (deliverySummary.skippedNonSilent > 0 || deliverySummary.failedNonSilent > 0))
+    !automaticSourceDeliverySuppressed &&
+    (dispatchError ||
+      (!deliverySummary.delivered &&
+        (deliverySummary.skippedNonSilent > 0 || deliverySummary.failedNonSilent > 0)))
   ) {
     const fallbackText = dispatchError
       ? "Something went wrong while processing your request. Please try again."
@@ -1300,7 +1357,13 @@ export const dispatchTelegramMessage = async ({
     sentFallback = result.delivered;
   }
 
-  if (!queuedFinal && !sentFallback && !dispatchError && !deliverySummary.delivered) {
+  if (
+    !queuedFinal &&
+    !sentFallback &&
+    !dispatchError &&
+    !deliverySummary.delivered &&
+    !automaticSourceDeliverySuppressed
+  ) {
     const policySessionKey =
       ctxPayload.CommandSource === "native"
         ? (ctxPayload.CommandTargetSessionKey ?? ctxPayload.SessionKey)
@@ -1338,57 +1401,28 @@ export const dispatchTelegramMessage = async ({
   );
 
   if (statusReactionController && !hasFinalResponse) {
-    void finalizeTelegramStatusReaction({ outcome: "error", hasFinalResponse: false }).catch(
-      (err: unknown) => {
-        logVerbose(`telegram: status reaction error finalize failed: ${String(err)}`);
-      },
-    );
+    const outcome = automaticSourceDeliverySuppressed && !dispatchError ? "done" : "error";
+    void finalizeTelegramStatusReaction({
+      outcome,
+      hasFinalResponse: outcome === "done",
+    }).catch((err: unknown) => {
+      logVerbose(`telegram: status reaction finalize failed: ${String(err)}`);
+    });
   }
 
   if (!hasFinalResponse) {
+    if (automaticSourceDeliverySuppressed && !dispatchError) {
+      maybeAutoRenameDmTopic();
+    }
+    if (!statusReactionController) {
+      removeSimpleAckReactionAfterReply();
+    }
     clearGroupHistory();
     return;
   }
 
   // Fire-and-forget: auto-rename DM topic on first message.
-  if (isDmTopic && isFirstTurnInSession) {
-    const userMessage = (ctxPayload.RawBody ?? ctxPayload.Body ?? "").slice(0, 500);
-    if (userMessage.trim()) {
-      const agentDir = resolveAgentDir(cfg, route.agentId);
-      const directAutoTopicLabel =
-        !isGroup && groupConfig && "autoTopicLabel" in groupConfig
-          ? groupConfig.autoTopicLabel
-          : undefined;
-      const accountAutoTopicLabel = telegramCfg?.autoTopicLabel;
-      const autoTopicConfig = resolveAutoTopicLabelConfig(
-        directAutoTopicLabel,
-        accountAutoTopicLabel,
-      );
-      if (autoTopicConfig) {
-        const topicThreadId = threadSpec.id!;
-        void (async () => {
-          try {
-            const label = await generateTopicLabel({
-              userMessage,
-              prompt: autoTopicConfig.prompt,
-              cfg,
-              agentId: route.agentId,
-              agentDir,
-            });
-            if (!label) {
-              logVerbose("auto-topic-label: LLM returned empty label");
-              return;
-            }
-            logVerbose(`auto-topic-label: generated label (len=${label.length})`);
-            await bot.api.editForumTopic(chatId, topicThreadId, { name: label });
-            logVerbose(`auto-topic-label: renamed topic ${chatId}/${topicThreadId}`);
-          } catch (err) {
-            logVerbose(`auto-topic-label: failed: ${formatErrorMessage(err)}`);
-          }
-        })();
-      }
-    }
-  }
+  maybeAutoRenameDmTopic();
 
   if (statusReactionController) {
     const statusReactionOutcome = dispatchError || sentFallback ? "error" : "done";
@@ -1399,24 +1433,7 @@ export const dispatchTelegramMessage = async ({
       logVerbose(`telegram: status reaction finalize failed: ${String(err)}`);
     });
   } else {
-    removeAckReactionAfterReply({
-      removeAfterReply: removeAckAfterReply,
-      ackReactionPromise,
-      ackReactionValue: ackReactionPromise ? "ack" : null,
-      remove: () =>
-        (reactionApi?.(chatId, msg.message_id ?? 0, []) ?? Promise.resolve()).then(() => {}),
-      onError: (err) => {
-        if (!msg.message_id) {
-          return;
-        }
-        logAckFailure({
-          log: logVerbose,
-          channel: "telegram",
-          target: `${chatId}/${msg.message_id}`,
-          error: err,
-        });
-      },
-    });
+    removeSimpleAckReactionAfterReply();
   }
   clearGroupHistory();
 };
