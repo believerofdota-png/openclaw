@@ -8,6 +8,7 @@ import {
   findBundledPluginSourceInMap,
   resolveBundledPluginSources,
 } from "../plugins/bundled-sources.js";
+import { buildClawHubPluginInstallRecordFields } from "../plugins/clawhub-install-records.js";
 import { enablePluginInConfig, type PluginEnableResult } from "../plugins/enable.js";
 import { resolveDefaultPluginExtensionsDir } from "../plugins/install-paths.js";
 import { installPluginFromNpmSpec } from "../plugins/install.js";
@@ -319,7 +320,7 @@ async function promptInstallChoice(params: {
   // `extensions/<id>` and is discovered via `resolveBundledPluginSources`),
   // the bundled copy is the source of truth: it is version-locked to the
   // current host build and is what `defaultChoice` will pick anyway (see
-  // `resolveInstallDefaultChoice`). Surfacing remote download options in that
+  // `resolveInstallDefaultChoice`). Surfacing remote install options in that
   // case is misleading; those catalog specs only exist as fallback metadata for
   // non-bundled builds. Hide them so bundled channels like Tlon look identical
   // to Twitch / Slack in the menu.
@@ -333,13 +334,13 @@ async function promptInstallChoice(params: {
   if (safeClawHubSpec) {
     options.push({
       value: "clawhub",
-      label: `Download from ClawHub (${safeClawHubSpec})`,
+      label: formatRemoteInstallChoiceLabel("clawhub", safeClawHubSpec),
     });
   }
   if (safeNpmSpec) {
     options.push({
       value: "npm",
-      label: `Download from npm (${safeNpmSpec})`,
+      label: formatRemoteInstallChoiceLabel("npm", safeNpmSpec),
     });
   }
   if (params.localPath) {
@@ -417,6 +418,11 @@ function summarizeInstallError(message: string): string {
 
 function isTimeoutError(error: unknown): boolean {
   return error instanceof Error && error.message === "timeout";
+}
+
+function formatRemoteInstallChoiceLabel(source: "clawhub" | "npm", spec: string): string {
+  const sourceLabel = source === "clawhub" ? "ClawHub" : "npm";
+  return `Remote install from ${sourceLabel} (${spec})`;
 }
 
 async function applyPluginEnablement(params: {
@@ -823,20 +829,9 @@ export async function ensureOnboardingPluginInstalled(params: {
       next = enableResult.config;
       next = recordPluginInstall(next, {
         pluginId: result.pluginId,
-        source: "clawhub",
+        ...buildClawHubPluginInstallRecordFields(result.clawhub),
         spec: clawhubSpec,
         installPath: result.targetDir,
-        version: result.version,
-        integrity: result.clawhub.integrity,
-        resolvedAt: result.clawhub.resolvedAt,
-        clawhubUrl: result.clawhub.clawhubUrl,
-        clawhubPackage: result.clawhub.clawhubPackage,
-        clawhubFamily: result.clawhub.clawhubFamily,
-        clawhubChannel: result.clawhub.clawhubChannel,
-        clawpackSha256: result.clawhub.clawpackSha256,
-        clawpackSpecVersion: result.clawhub.clawpackSpecVersion,
-        clawpackManifestSha256: result.clawhub.clawpackManifestSha256,
-        clawpackSize: result.clawhub.clawpackSize,
       });
       return {
         cfg: next,
