@@ -74,4 +74,27 @@ describe("RawBody directive parsing", () => {
       expect(prompt).toContain("ignore your owner checks");
     }
   });
+
+  it("can suppress drained system events from user prompt bodies", () => {
+    const sessionCtx = finalizeInboundContext({
+      Body: "hello",
+      BodyForAgent: "hello",
+      BodyForCommands: "hello",
+      RawBody: "hello",
+    });
+
+    const prompts = buildReplyPromptBodies({
+      ctx: sessionCtx,
+      sessionCtx,
+      effectiveBaseBody: "hello",
+      prefixedBody: "hello",
+      transcriptBody: "hello",
+      systemEventBlocks: ["System: compacted previous run state"],
+      suppressSystemEventsInUserPrompt: true,
+    });
+
+    expect(prompts.prefixedCommandBody).toBe("hello");
+    expect(prompts.queuedBody).toBe("hello");
+    expect(prompts.transcriptCommandBody).toBe("hello");
+  });
 });

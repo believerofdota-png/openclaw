@@ -360,6 +360,7 @@ export type ChatState = {
   chatRunId: string | null;
   chatStream: string | null;
   chatStreamStartedAt: number | null;
+  chatStreamEphemeral?: boolean;
   lastError: string | null;
   resetChatInputHistoryNavigation?: () => void;
 };
@@ -367,7 +368,7 @@ export type ChatState = {
 export type ChatEventPayload = {
   runId?: string;
   sessionKey: string;
-  state: "delta" | "final" | "aborted" | "error";
+  state: "preflight" | "delta" | "final" | "aborted" | "error";
   message?: unknown;
   errorMessage?: string;
 };
@@ -439,6 +440,7 @@ export async function loadChatHistory(state: ChatState) {
     maybeResetToolStream(state);
     state.chatStream = null;
     state.chatStreamStartedAt = null;
+    state.chatStreamEphemeral = false;
   } catch (err) {
     if (!shouldApplyChatHistoryResult(state, requestVersion, sessionKey)) {
       return;
@@ -630,6 +632,7 @@ export async function sendChatMessage(
   state.chatRunId = runId;
   state.chatStream = "";
   state.chatStreamStartedAt = now;
+  state.chatStreamEphemeral = false;
 
   try {
     await requestChatSend(state, { message: msg, attachments, runId });
@@ -639,6 +642,7 @@ export async function sendChatMessage(
     state.chatRunId = null;
     state.chatStream = null;
     state.chatStreamStartedAt = null;
+    state.chatStreamEphemeral = false;
     state.lastError = error;
     state.chatMessages = [
       ...state.chatMessages,
@@ -747,16 +751,31 @@ export function handleChatEvent(state: ChatState, payload?: ChatEventPayload) {
     return null;
   }
 
-  if (payload.state === "delta") {
+  if (payload.state === "preflight") {
+    if (!state.chatRunId || payload.runId !== state.chatRunId) {
+      return null;
+    }
+    const next = extractText(payload.message);
+    if (typeof next === "string" && next.trim().length > 0 && !isSilentReplyStream(next)) {
+      state.chatStream = next;
+      state.chatStreamStartedAt = state.chatStreamStartedAt ?? Date.now();
+      state.chatStreamEphemeral = true;
+    }
+  } else if (payload.state === "delta") {
     const next = extractText(payload.message);
     if (typeof next === "string" && !isSilentReplyStream(next)) {
       state.chatStream = next;
+      state.chatStreamEphemeral = false;
     }
   } else if (payload.state === "final") {
     const finalMessage = normalizeFinalAssistantMessage(payload.message);
     if (finalMessage && !isAssistantSilentReply(finalMessage)) {
       state.chatMessages = [...state.chatMessages, finalMessage];
-    } else if (state.chatStream?.trim() && !isSilentReplyStream(state.chatStream)) {
+    } else if (
+      state.chatStream?.trim() &&
+      state.chatStreamEphemeral !== true &&
+      !isSilentReplyStream(state.chatStream)
+    ) {
       state.chatMessages = [
         ...state.chatMessages,
         {
@@ -769,13 +788,18 @@ export function handleChatEvent(state: ChatState, payload?: ChatEventPayload) {
     state.chatStream = null;
     state.chatRunId = null;
     state.chatStreamStartedAt = null;
+    state.chatStreamEphemeral = false;
   } else if (payload.state === "aborted") {
     const normalizedMessage = normalizeAbortedAssistantMessage(payload.message);
     if (normalizedMessage && !isAssistantSilentReply(normalizedMessage)) {
       state.chatMessages = [...state.chatMessages, normalizedMessage];
     } else {
       const streamedText = state.chatStream ?? "";
-      if (streamedText.trim() && !isSilentReplyStream(streamedText)) {
+      if (
+        streamedText.trim() &&
+        state.chatStreamEphemeral !== true &&
+        !isSilentReplyStream(streamedText)
+      ) {
         state.chatMessages = [
           ...state.chatMessages,
           {
@@ -789,10 +813,12 @@ export function handleChatEvent(state: ChatState, payload?: ChatEventPayload) {
     state.chatStream = null;
     state.chatRunId = null;
     state.chatStreamStartedAt = null;
+    state.chatStreamEphemeral = false;
   } else if (payload.state === "error") {
     state.chatStream = null;
     state.chatRunId = null;
     state.chatStreamStartedAt = null;
+    state.chatStreamEphemeral = false;
     state.lastError = payload.errorMessage ?? "chat error";
   }
   return payload.state;
