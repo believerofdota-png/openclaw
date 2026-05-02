@@ -78,7 +78,7 @@ describe("resolveConnectAuthState", () => {
 });
 
 describe("resolveConnectAuthDecision", () => {
-  it("sets sharedAuthOk true when auth mode is none", async () => {
+  it("sets sharedAuthOk false when auth mode is none (no shared secret provided)", async () => {
     const state = await resolveConnectAuthState({
       resolvedAuth: {
         mode: "none",
@@ -97,7 +97,10 @@ describe("resolveConnectAuthDecision", () => {
 
     expect(state.authOk).toBe(true);
     expect(state.authMethod).toBe("none");
-    expect(state.sharedAuthOk).toBe(true);
+    // auth:none does NOT set sharedAuthOk globally — it's not a shared secret.
+    // Only shouldSkipLocalBackendSelfPairing treats auth:none as shared-auth-scoped
+    // for local backend connections specifically.
+    expect(state.sharedAuthOk).toBe(false);
   });
 
   it("resets the shared-secret limiter after device-token auth succeeds", async () => {
