@@ -20,10 +20,11 @@ const GATEWAY_STOP_TIMEOUT_MS = 2500;
 const ACTIONS_WITHOUT_STOP_HOOKS = new Set(["read"]);
 
 function normalizeMessageOptions(opts: Record<string, unknown>): Record<string, unknown> {
-  const { account, ...rest } = opts;
+  const { account, timeout, ...rest } = opts;
   return {
     ...rest,
     accountId: typeof account === "string" ? account : undefined,
+    timeoutMs: typeof timeout === "string" ? parseInt(timeout, 10) : undefined,
   };
 }
 

@@ -699,6 +699,14 @@ async function executeGatewayRequestWithScopes<T>(params: {
       );
     }, safeTimerTimeoutMs);
 
+    // Honor SIGTERM so external supervisors (e.g. GNU timeout(1)) can interrupt cleanly.
+    const abortHandler = () => {
+      ignoreClose = true;
+      stop(new Error("SIGTERM received, gateway request aborted"));
+    };
+    process.once("SIGTERM", abortHandler);
+    process.once("SIGINT", abortHandler);
+
     void startGatewayClientWhenEventLoopReady(client, {
       timeoutMs: safeTimerTimeoutMs,
       signal: startAbort.signal,
