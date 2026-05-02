@@ -539,21 +539,24 @@ function resolveContextWindowForHint(params: {
   ref: ModelRefLike;
   activeSessionEntry?: SessionEntry;
 }) {
+  // Prefer primary model metadata first; session contextTokens is a fallback
+  // only when model metadata is unavailable (supports models without registry entries)
+  const modelContextWindow = resolveContextTokensForModel({
+    cfg: params.cfg,
+    provider: params.ref.provider,
+    model: params.ref.model,
+    allowAsyncLoad: false,
+  });
+  if (modelContextWindow != null && modelContextWindow > 0) {
+    return modelContextWindow;
+  }
   const activeContextTokens =
     typeof params.activeSessionEntry?.contextTokens === "number" &&
     Number.isFinite(params.activeSessionEntry.contextTokens) &&
     params.activeSessionEntry.contextTokens > 0
       ? Math.floor(params.activeSessionEntry.contextTokens)
       : undefined;
-  return (
-    activeContextTokens ??
-    resolveContextTokensForModel({
-      cfg: params.cfg,
-      provider: params.ref.provider,
-      model: params.ref.model,
-      allowAsyncLoad: false,
-    })
-  );
+  return activeContextTokens ?? undefined;
 }
 
 function resolveHeartbeatBleedHint(params: {
