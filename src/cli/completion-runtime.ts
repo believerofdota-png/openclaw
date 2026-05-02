@@ -11,9 +11,32 @@ import { pathExists } from "../utils.js";
 export const COMPLETION_SHELLS = ["zsh", "bash", "powershell", "fish"] as const;
 export type CompletionShell = (typeof COMPLETION_SHELLS)[number];
 export const COMPLETION_SKIP_PLUGIN_COMMANDS_ENV = "OPENCLAW_COMPLETION_SKIP_PLUGIN_COMMANDS";
+export const COMPLETION_CACHE_WRITE_TIMEOUT_ENV = "OPENCLAW_COMPLETION_CACHE_WRITE_TIMEOUT_MS";
+const COMPLETION_CACHE_WRITE_TIMEOUT_DEFAULT_MS = 30_000;
 
 export function isCompletionShell(value: string): value is CompletionShell {
   return COMPLETION_SHELLS.includes(value as CompletionShell);
+}
+
+/**
+ * Resolve the spawn timeout (in ms) for `openclaw completion --write-state`.
+ *
+ * Reads `OPENCLAW_COMPLETION_CACHE_WRITE_TIMEOUT_MS` from the environment when
+ * set to a positive integer; otherwise returns the 30000ms default. Both the
+ * post-update auto-regeneration path and `openclaw doctor completion` use
+ * this so the budget can be extended on slower targets (Pi-class hardware,
+ * throttled containers, low-end VPS) without source changes.
+ */
+export function resolveCompletionCacheWriteTimeoutMs(env: NodeJS.ProcessEnv = process.env): number {
+  const raw = env[COMPLETION_CACHE_WRITE_TIMEOUT_ENV]?.trim();
+  if (!raw) {
+    return COMPLETION_CACHE_WRITE_TIMEOUT_DEFAULT_MS;
+  }
+  const parsed = Number.parseInt(raw, 10);
+  if (!Number.isFinite(parsed) || parsed <= 0) {
+    return COMPLETION_CACHE_WRITE_TIMEOUT_DEFAULT_MS;
+  }
+  return parsed;
 }
 
 export function resolveShellFromEnv(env: NodeJS.ProcessEnv = process.env): CompletionShell {
