@@ -119,6 +119,36 @@ describe("createDiscordMessageHandler queue behavior", () => {
     );
   });
 
+  it("starts accepted typing feedback once and carries it into the queued run", async () => {
+    preflightDiscordMessageMock.mockReset();
+    processDiscordMessageMock.mockReset();
+    installDefaultDiscordPreflight();
+    processDiscordMessageMock.mockResolvedValue(undefined);
+    const replyTypingFeedback = {
+      onReplyStart: vi.fn(async () => {}),
+      onIdle: vi.fn(),
+      onCleanup: vi.fn(),
+      updateChannelId: vi.fn(),
+      getChannelId: vi.fn(() => "ch-1"),
+    };
+    const createReplyTypingFeedback = vi.fn(() => replyTypingFeedback);
+    const handler = createDiscordMessageHandler({
+      ...createDiscordHandlerParams(),
+      __testing: { createReplyTypingFeedback },
+    });
+
+    await expect(handler(createMessageData("m-1") as never, {} as never)).resolves.toBeUndefined();
+    await flushQueueWork();
+
+    expect(createReplyTypingFeedback).toHaveBeenCalledWith(
+      expect.objectContaining({ channelId: "ch-1" }),
+    );
+    expect(replyTypingFeedback.onReplyStart).toHaveBeenCalledTimes(1);
+    expect(processDiscordMessageMock).toHaveBeenCalledWith(
+      expect.objectContaining({ replyTypingFeedback }),
+    );
+  });
+
   it("returns immediately and tracks busy status while queued runs execute", async () => {
     preflightDiscordMessageMock.mockReset();
     processDiscordMessageMock.mockReset();
