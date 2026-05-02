@@ -1,4 +1,5 @@
 import { expect } from "vitest";
+import { WHATSAPP_NEXT_STEPS_NOTE_TITLE } from "./setup-finalize.js";
 
 type WhatsAppSetupConfig = {
   channels?: {
@@ -11,10 +12,14 @@ type WhatsAppSetupConfig = {
   };
 };
 
+type MockFn = ((...args: unknown[]) => unknown) & {
+  mock: { calls: unknown[][] };
+};
+
 type WizardPromptHarness = {
-  text: (...args: unknown[]) => unknown;
-  select: (...args: unknown[]) => unknown;
-  note: (...args: unknown[]) => unknown;
+  text: MockFn;
+  select: MockFn;
+  note: MockFn;
 };
 
 type QueuedWizardPrompterFactory<T extends WizardPromptHarness> = (params: {
@@ -23,12 +28,13 @@ type QueuedWizardPrompterFactory<T extends WizardPromptHarness> = (params: {
   textValues?: string[];
 }) => T;
 
-const WHATSAPP_OWNER_NUMBER_INPUT = "+1 (555) 555-0123";
-const WHATSAPP_OWNER_NUMBER = "+15555550123";
-const WHATSAPP_PERSONAL_NUMBER_INPUT = "+1 (555) 111-2222";
-const WHATSAPP_PERSONAL_NUMBER = "+15551112222";
-const WHATSAPP_ACCESS_NOTE_TITLE = "WhatsApp DM access";
-const WHATSAPP_LOGIN_NOTE_TITLE = "WhatsApp";
+export const WHATSAPP_OWNER_NUMBER_INPUT = "+1 (555) 555-0123";
+export const WHATSAPP_OWNER_NUMBER = "+15555550123";
+export const WHATSAPP_PERSONAL_NUMBER_INPUT = "+1 (555) 111-2222";
+export const WHATSAPP_PERSONAL_NUMBER = "+15551112222";
+export const WHATSAPP_ACCESS_NOTE_TITLE = "WhatsApp DM access";
+export const WHATSAPP_LOGIN_NOTE_TITLE = "WhatsApp";
+export { WHATSAPP_NEXT_STEPS_NOTE_TITLE };
 
 export function createWhatsAppRootAllowFromConfig(): WhatsAppSetupConfig {
   return {
@@ -195,6 +201,22 @@ export function expectWhatsAppLoginFollowup(harness: WizardPromptHarness): void 
     expect.stringContaining("openclaw channels login"),
     WHATSAPP_LOGIN_NOTE_TITLE,
   );
+}
+
+export function expectWhatsAppNextStepsNote(harness: WizardPromptHarness): void {
+  expect(harness.note).toHaveBeenCalledWith(
+    expect.stringContaining("openclaw message send --channel whatsapp"),
+    WHATSAPP_NEXT_STEPS_NOTE_TITLE,
+  );
+}
+
+export function expectNoWhatsAppNextStepsNote(harness: WizardPromptHarness): void {
+  // Inspect mock.calls directly so a hypothetical note(null, TITLE) call is also
+  // caught (expect.any(String) and expect.anything() both miss null/undefined).
+  const calledWithTitle = harness.note.mock.calls.some(
+    (args) => args[1] === WHATSAPP_NEXT_STEPS_NOTE_TITLE,
+  );
+  expect(calledWithTitle).toBe(false);
 }
 
 export function expectWhatsAppWorkAccountAccessNote(harness: WizardPromptHarness): void {
