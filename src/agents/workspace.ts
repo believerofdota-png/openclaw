@@ -6,6 +6,8 @@ import {
   CANONICAL_ROOT_MEMORY_FILENAME,
   exactWorkspaceEntryExists,
 } from "../memory/root-memory-files.js";
+import { getGlobalHookRunner } from "../plugins/hook-runner-global.js";
+import type { HookRunner } from "../plugins/hooks.js";
 import { runCommandWithTimeout } from "../process/exec.js";
 import { isCronSessionKey, isSubagentSessionKey } from "../routing/session-key.js";
 import { readStringValue } from "../shared/string-coerce.js";
@@ -32,6 +34,8 @@ const WORKSPACE_ONBOARDING_PROFILE_FILENAMES = [
   DEFAULT_IDENTITY_FILENAME,
   DEFAULT_USER_FILENAME,
 ] as const;
+
+type TemplateSubstitutionHookRunner = Pick<HookRunner, "hasHooks" | "runSubstituteTemplate">;
 
 const workspaceTemplateCache = new Map<string, Promise<string>>();
 let gitAvailabilityPromise: Promise<boolean> | null = null;
@@ -99,7 +103,10 @@ function stripFrontMatter(content: string): string {
   return trimmed;
 }
 
-async function loadTemplate(name: string): Promise<string> {
+async function loadTemplate(
+  name: string,
+  hookRunner?: TemplateSubstitutionHookRunner,
+): Promise<string> {
   const cached = workspaceTemplateCache.get(name);
   if (cached) {
     return cached;
@@ -109,7 +116,20 @@ async function loadTemplate(name: string): Promise<string> {
     const templateDir = await resolveWorkspaceTemplateDir();
     const templatePath = path.join(templateDir, name);
     try {
-      const content = await fs.readFile(templatePath, "utf-8");
+      let content = await fs.readFile(templatePath, "utf-8");
+
+      if (hookRunner?.hasHooks("substitute_template") === true) {
+        const hookResult = await hookRunner.runSubstituteTemplate(
+          {
+            sourcePath: templatePath,
+            content: content,
+          },
+          {},
+        );
+
+        content = hookResult?.content ?? content;
+      }
+
       return stripFrontMatter(content);
     } catch {
       throw new Error(
@@ -243,10 +263,14 @@ async function hasWorkspaceUserContentEvidence(
 async function workspaceProfileLooksConfigured(params: {
   dir: string;
   includeGitEvidence?: boolean;
+  hookRunner?: TemplateSubstitutionHookRunner;
 }): Promise<boolean> {
   const profileFileDiffs = await Promise.all(
     WORKSPACE_ONBOARDING_PROFILE_FILENAMES.map(async (fileName) =>
-      fileContentDiffersFromTemplate(path.join(params.dir, fileName), await loadTemplate(fileName)),
+      fileContentDiffersFromTemplate(
+        path.join(params.dir, fileName),
+        await loadTemplate(fileName, params.hookRunner),
+      ),
     ),
   );
   return (
@@ -257,7 +281,10 @@ async function workspaceProfileLooksConfigured(params: {
   );
 }
 
-async function workspaceHasBootstrapCompletionEvidence(params: { dir: string }): Promise<boolean> {
+async function workspaceHasBootstrapCompletionEvidence(params: {
+  dir: string;
+  hookRunner?: TemplateSubstitutionHookRunner;
+}): Promise<boolean> {
   return await workspaceProfileLooksConfigured(params);
 }
 
@@ -273,6 +300,7 @@ async function reconcileWorkspaceBootstrapCompletionState(params: {
   statePath: string;
   state: WorkspaceSetupState;
   bootstrapExists?: boolean;
+  hookRunner?: TemplateSubstitutionHookRunner;
 }): Promise<WorkspaceBootstrapCompletionReconcileResult> {
   const bootstrapExists = params.bootstrapExists ?? (await fileExists(params.bootstrapPath));
   if (
@@ -295,6 +323,7 @@ async function reconcileWorkspaceBootstrapCompletionState(params: {
     !bootstrapExists ||
     !(await workspaceHasBootstrapCompletionEvidence({
       dir: params.dir,
+      hookRunner: params.hookRunner,
     }))
   ) {
     return { repaired: false, bootstrapExists, state: params.state };
@@ -409,6 +438,7 @@ export async function reconcileWorkspaceBootstrapCompletion(
     bootstrapPath,
     statePath,
     state,
+    hookRunner: getGlobalHookRunner() ?? undefined,
   });
 }
 
@@ -480,6 +510,7 @@ export async function ensureAgentWorkspace(params?: {
    * Required workspace setup such as AGENTS.md and TOOLS.md still runs.
    */
   skipOptionalBootstrapFiles?: string[];
+  hookRunner?: TemplateSubstitutionHookRunner | null;
 }): Promise<{
   dir: string;
   agentsPath?: string;
@@ -507,6 +538,7 @@ export async function ensureAgentWorkspace(params?: {
   const heartbeatPath = path.join(dir, DEFAULT_HEARTBEAT_FILENAME);
   const bootstrapPath = path.join(dir, DEFAULT_BOOTSTRAP_FILENAME);
   const statePath = resolveWorkspaceStatePath(dir);
+  const hookRunner = params?.hookRunner ?? getGlobalHookRunner();
 
   const isBrandNewWorkspace = await (async () => {
     const templatePaths = [agentsPath, soulPath, toolsPath, identityPath, userPath, heartbeatPath];
@@ -526,12 +558,12 @@ export async function ensureAgentWorkspace(params?: {
     return existing.every((v) => !v) && !hasCanonicalRootMemory;
   })();
 
-  const agentsTemplate = await loadTemplate(DEFAULT_AGENTS_FILENAME);
-  const soulTemplate = await loadTemplate(DEFAULT_SOUL_FILENAME);
-  const toolsTemplate = await loadTemplate(DEFAULT_TOOLS_FILENAME);
-  const identityTemplate = await loadTemplate(DEFAULT_IDENTITY_FILENAME);
-  const userTemplate = await loadTemplate(DEFAULT_USER_FILENAME);
-  const heartbeatTemplate = await loadTemplate(DEFAULT_HEARTBEAT_FILENAME);
+  const agentsTemplate = await loadTemplate(DEFAULT_AGENTS_FILENAME, hookRunner ?? undefined);
+  const soulTemplate = await loadTemplate(DEFAULT_SOUL_FILENAME, hookRunner ?? undefined);
+  const toolsTemplate = await loadTemplate(DEFAULT_TOOLS_FILENAME, hookRunner ?? undefined);
+  const identityTemplate = await loadTemplate(DEFAULT_IDENTITY_FILENAME, hookRunner ?? undefined);
+  const userTemplate = await loadTemplate(DEFAULT_USER_FILENAME, hookRunner ?? undefined);
+  const heartbeatTemplate = await loadTemplate(DEFAULT_HEARTBEAT_FILENAME, hookRunner ?? undefined);
   const skipOptionalBootstrapFiles = new Set(params?.skipOptionalBootstrapFiles ?? []);
   const shouldWriteBootstrapFile = (fileName: string): boolean =>
     !OPTIONAL_BOOTSTRAP_FILENAMES.has(fileName) || !skipOptionalBootstrapFiles.has(fileName);
@@ -573,6 +605,7 @@ export async function ensureAgentWorkspace(params?: {
       statePath,
       state,
       bootstrapExists,
+      hookRunner: hookRunner ?? undefined,
     });
     if (repair.repaired) {
       state = repair.state;
@@ -589,11 +622,15 @@ export async function ensureAgentWorkspace(params?: {
       await workspaceProfileLooksConfigured({
         dir,
         includeGitEvidence: true,
+        hookRunner: hookRunner ?? undefined,
       })
     ) {
       markState({ setupCompletedAt: nowIso() });
     } else {
-      const bootstrapTemplate = await loadTemplate(DEFAULT_BOOTSTRAP_FILENAME);
+      const bootstrapTemplate = await loadTemplate(
+        DEFAULT_BOOTSTRAP_FILENAME,
+        hookRunner ?? undefined,
+      );
       const wroteBootstrap = await writeFileIfMissing(bootstrapPath, bootstrapTemplate);
       if (!wroteBootstrap) {
         bootstrapExists = await fileExists(bootstrapPath);
