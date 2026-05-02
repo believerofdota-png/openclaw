@@ -13,6 +13,7 @@ import {
   peekSystemEvents,
   resetSystemEventsForTest,
   resolveSystemEventDeliveryContext,
+  restoreSystemEventEntries,
 } from "./system-events.js";
 
 type SystemEventsModule = typeof import("./system-events.js");
@@ -135,6 +136,39 @@ describe("system events (session routing)", () => {
 
     expect(consumeSystemEventEntries(key, inspected).map((entry) => entry.text)).toEqual(["first"]);
     expect(peekSystemEvents(key)).toEqual([]);
+  });
+
+  it("restores deferred entries without collapsing duplicate text", () => {
+    const key = "agent:main:test-restore-duplicates";
+    enqueueSystemEvent("Reminder: Rotate API keys", { sessionKey: key });
+    enqueueSystemEvent("exec finished: deploy succeeded", { sessionKey: key });
+    enqueueSystemEvent("Reminder: Rotate API keys", { sessionKey: key });
+
+    const inspected = peekSystemEventEntries(key);
+    const deferred = inspected.filter((event) => !event.text.startsWith("exec finished:"));
+
+    consumeSystemEventEntries(key, inspected);
+    restoreSystemEventEntries(key, deferred);
+
+    expect(peekSystemEvents(key)).toEqual([
+      "Reminder: Rotate API keys",
+      "Reminder: Rotate API keys",
+    ]);
+  });
+
+  it("restores deferred inspected entries ahead of a later queued tail", () => {
+    const key = "agent:main:test-restore-before-tail";
+    enqueueSystemEvent("Reminder: Rotate API keys", { sessionKey: key });
+    enqueueSystemEvent("exec finished: deploy succeeded", { sessionKey: key });
+
+    const inspected = peekSystemEventEntries(key);
+    enqueueSystemEvent("newer event", { sessionKey: key });
+    const consumed = consumeSystemEventEntries(key, inspected);
+    const deferred = consumed.filter((event) => !event.text.startsWith("exec finished:"));
+
+    restoreSystemEventEntries(key, deferred);
+
+    expect(peekSystemEvents(key)).toEqual(["Reminder: Rotate API keys", "newer event"]);
   });
 
   it("resolves the newest effective delivery context from queued events", () => {
