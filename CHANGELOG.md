@@ -6,6 +6,14 @@ Docs: https://docs.openclaw.ai
 
 ### Changes
 
+- Providers/GitHub Copilot: auto-discover available Copilot models from the `/models` API, thread `dangerouslyAllowPrivateNetwork` through the discovery SSRF policy, and filter unsupported Gemini model IDs (#74159).
+
+### Fixes
+
+- Plugins/GitHub Copilot: remove stale raw-fetch allowlist exception for `discovery.ts` since it uses `fetchWithSsrFGuard`.
+
+### Changes
+
 - Plugins/onboarding: let Manual setup install optional official plugins, including ClawHub-backed diagnostics with npm fallback, and expose the external Codex plugin as a selectable provider setup choice. Thanks @vincentkoc.
 - Plugins/CLI: include package dependency install state in `openclaw plugins list --json` so scripts can spot missing plugin dependencies without runtime-loading plugins.
 - Plugins/update: on the beta OpenClaw update channel, default-line npm and ClawHub plugin updates try `@beta` first and fall back to default/latest when no plugin beta release exists.
