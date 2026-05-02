@@ -1809,11 +1809,35 @@ export async function runReplyAgent(params: {
       finalPayloads = appendUsageLine(finalPayloads, responseUsageLine);
     }
 
-    return finalizeWithFollowup(
+    // Capture final payloads in session store to support durable delivery retries.
+    // If the process dies or is interrupted after this point but before the channel
+    // acknowledges receipt, the next heartbeat/turn will recover it.
+    if (sessionKey && storePath && finalPayloads.length > 0) {
+      const pendingText = finalPayloads
+        .map((payload) => payload.text)
+        .filter(Boolean)
+        .join("\n\n");
+      if (pendingText) {
+        await updateSessionStoreEntry({
+          storePath,
+          sessionKey,
+          update: async () => ({
+            pendingFinalDelivery: true,
+            pendingFinalDeliveryText: pendingText,
+            pendingFinalDeliveryCreatedAt: Date.now(),
+            updatedAt: Date.now(),
+          }),
+        });
+      }
+    }
+
+    const result = finalizeWithFollowup(
       finalPayloads.length === 1 ? finalPayloads[0] : finalPayloads,
       queueKey,
       runFollowupTurn,
     );
+
+    return result;
   } catch (error) {
     if (
       replyOperation.result?.kind === "aborted" &&
