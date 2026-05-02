@@ -2,7 +2,7 @@ import type { OpenClawConfig } from "openclaw/plugin-sdk/config-types";
 import { describe, expect, test } from "vitest";
 import { resolveSlackRoutingContext } from "./prepare-routing.js";
 
-const buildDeps = (mode: any) => ({
+const buildDeps = (mode: "all" | "off" | "first") => ({
   ctx: {
     cfg: { channels: { slack: { enabled: true, replyToMode: mode } } } as OpenClawConfig,
     teamId: "T1",
@@ -107,6 +107,7 @@ describe("Slack Routing Matrix (Race Condition Proof)", () => {
     const root = resolveSlackRoutingContext({
       ...params,
       message: buildMessage({ ts: rootTs }),
+      seedTopLevelRoomThread: true,
     });
     const reply = resolveSlackRoutingContext({
       ...params,
