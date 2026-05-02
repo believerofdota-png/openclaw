@@ -76,6 +76,151 @@ describe("race condition: replyToMode=all room-ish channels", () => {
     expect(routing1.sessionKey).not.toBe(routing2.sessionKey);
   });
 
+  it("top-level messages in room-ish channels with replyToMode=off should share the same session key", () => {
+    const ctx = buildCtx({ replyToMode: "off" });
+    const account = buildAccount("off");
+
+    const message1Ts = "1770408518.451689";
+    const message2Ts = "1770408520.000001";
+
+    const routing1 = resolveSlackRoutingContext({
+      ctx,
+      account,
+      message: buildChannelMessage({ ts: message1Ts }),
+      isDirectMessage: false,
+      isGroupDm: false,
+      isRoom: true,
+      isRoomish: true,
+    });
+
+    const routing2 = resolveSlackRoutingContext({
+      ctx,
+      account,
+      message: buildChannelMessage({ ts: message2Ts }),
+      isDirectMessage: false,
+      isGroupDm: false,
+      isRoom: true,
+      isRoomish: true,
+    });
+
+    expect(routing1.sessionKey).toBe(routing2.sessionKey);
+    expect(routing1.sessionKey).not.toContain(":thread:");
+  });
+
+  it("top-level messages in room-ish channels with replyToMode=first should share the same session key", () => {
+    const ctx = buildCtx({ replyToMode: "first" });
+    const account = buildAccount("first");
+
+    const message1Ts = "1770408518.451689";
+    const message2Ts = "1770408520.000001";
+
+    const routing1 = resolveSlackRoutingContext({
+      ctx,
+      account,
+      message: buildChannelMessage({ ts: message1Ts }),
+      isDirectMessage: false,
+      isGroupDm: false,
+      isRoom: true,
+      isRoomish: true,
+    });
+
+    const routing2 = resolveSlackRoutingContext({
+      ctx,
+      account,
+      message: buildChannelMessage({ ts: message2Ts }),
+      isDirectMessage: false,
+      isGroupDm: false,
+      isRoom: true,
+      isRoomish: true,
+    });
+
+    expect(routing1.sessionKey).toBe(routing2.sessionKey);
+    expect(routing1.sessionKey).not.toContain(":thread:");
+  });
+
+  it("top-level messages in non-roomish channels (Group DMs) with replyToMode=all should get distinct thread IDs", () => {
+    const ctx = buildCtx({ replyToMode: "all" });
+    const account = buildAccount("all");
+
+    const message1Ts = "1770408518.451689";
+    const message2Ts = "1770408520.000001";
+
+    const routing1 = resolveSlackRoutingContext({
+      ctx,
+      account,
+      message: buildChannelMessage({ ts: message1Ts }),
+      isDirectMessage: false,
+      isGroupDm: true,
+      isRoom: false,
+      isRoomish: false,
+    });
+
+    const routing2 = resolveSlackRoutingContext({
+      ctx,
+      account,
+      message: buildChannelMessage({ ts: message2Ts }),
+      isDirectMessage: false,
+      isGroupDm: true,
+      isRoom: false,
+      isRoomish: false,
+    });
+
+    expect(routing1.sessionKey).toContain(`:thread:${message1Ts}`);
+    expect(routing2.sessionKey).toContain(`:thread:${message2Ts}`);
+    expect(routing1.sessionKey).not.toBe(routing2.sessionKey);
+  });
+
+  it("top-level messages in room-ish channels with seedTopLevelRoomThread=true should get seeded thread IDs", () => {
+    const ctx = buildCtx({ replyToMode: "all" });
+    const account = buildAccount("all");
+
+    const messageTs = "1770408518.451689";
+
+    const routing = resolveSlackRoutingContext({
+      ctx,
+      account,
+      message: buildChannelMessage({ ts: messageTs }),
+      isDirectMessage: false,
+      isGroupDm: false,
+      isRoom: true,
+      isRoomish: true,
+      seedTopLevelRoomThread: true,
+    });
+
+    expect(routing.sessionKey).toContain(`:thread:${messageTs}`);
+  });
+
+  it("top-level messages in DMs should share the same session key regardless of replyToMode", () => {
+    const ctx = buildCtx({ replyToMode: "all" });
+    const account = buildAccount("all");
+
+    const message1Ts = "1770408518.451689";
+    const message2Ts = "1770408520.000001";
+
+    const routing1 = resolveSlackRoutingContext({
+      ctx,
+      account,
+      message: buildChannelMessage({ ts: message1Ts }),
+      isDirectMessage: true,
+      isGroupDm: false,
+      isRoom: false,
+      isRoomish: false,
+    });
+
+    const routing2 = resolveSlackRoutingContext({
+      ctx,
+      account,
+      message: buildChannelMessage({ ts: message2Ts }),
+      isDirectMessage: true,
+      isGroupDm: false,
+      isRoom: false,
+      isRoomish: false,
+    });
+
+    expect(routing1.sessionKey).toBe(routing2.sessionKey);
+    expect(routing1.sessionKey).not.toContain(":thread:");
+  });
+
   it("root message and its thread reply should share the same session key when replyToMode=all", () => {
     const ctx = buildCtx({ replyToMode: "all" });
     const account = buildAccount("all");
