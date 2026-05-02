@@ -1,5 +1,6 @@
 import { createRequire } from "node:module";
 import path from "node:path";
+import { execSync, execFileSync } from "node:child_process";
 import type {
   DocumentExtractedImage,
   DocumentExtractionRequest,
@@ -145,22 +146,70 @@ function resolveRenderPlan(
   return best;
 }
 
-async function extractPdfContent(
-  request: DocumentExtractionRequest,
-): Promise<DocumentExtractionResult> {
-  const pdfJsModule = await loadPdfJsModule();
-  const pdf = (await pdfJsModule.getDocument({
-    data: new Uint8Array(request.buffer),
-    disableWorker: true,
-    standardFontDataUrl: resolvePdfJsStandardFontDataPath(),
-  }).promise) as PdfDocument;
+function isPdftoppmAvailable(): boolean {
+  try {
+    execSync("pdftoppm -v", { stdio: "ignore" });
+    return true;
+  } catch {
+    return false;
+  }
+}
 
-  const effectivePages: number[] = request.pageNumbers
-    ? request.pageNumbers.filter((p) => p >= 1 && p <= pdf.numPages).slice(0, request.maxPages)
-    : Array.from({ length: Math.min(pdf.numPages, request.maxPages) }, (_, i) => i + 1);
+const FS = require("node:fs");
 
+function renderPageWithPdftoppm(
+  pdfPath: string,
+  pageNumber: number,
+  targetWidth: number,
+  targetHeight: number,
+): Buffer | null {
+  if (!Number.isInteger(pageNumber) || pageNumber < 1) {
+    return null;
+  }
+  try {
+    const outputBase = `${pdfPath}-page-${pageNumber}`;
+    execFileSync(
+      "pdftoppm",
+      [
+        "-r", "144",
+        "-png",
+        "-f", String(pageNumber),
+        "-l", String(pageNumber),
+        "-scale-to-x", String(targetWidth),
+        "-scale-to-y", String(targetHeight),
+        pdfPath,
+        outputBase,
+      ],
+      { stdio: "ignore", timeout: 30_000 },
+    );
+    return FS.readFileSync(`${outputBase}-${pageNumber}.png`);
+  } catch {
+    return null;
+  }
+}
+
+async function renderPageWithCanvas(
+  page: PdfPage,
+  canvasModule: CanvasModule,
+  plan: { scale: number; width: number; height: number; pixels: number },
+): Promise<Buffer> {
+  const scaled = page.getViewport({ scale: plan.scale });
+  const canvas = canvasModule.createCanvas(plan.width, plan.height);
+  await page.render({
+    canvas: canvas as unknown as HTMLCanvasElement,
+    viewport: scaled,
+  }).promise;
+  return canvas.toBuffer("image/png");
+}
+
+async function extractTextFromPages(
+  pdf: PdfDocument,
+  effectivePages: number[],
+  minTextChars: number,
+): Promise<{ text: string; meetsThreshold: boolean }> {
   const textParts: string[] = [];
   let extractedTextLength = 0;
+
   for (const pageNum of effectivePages) {
     const page = await pdf.getPage(pageNum);
     const textContent = await page.getTextContent();
@@ -177,41 +226,111 @@ async function extractPdfContent(
   }
 
   const text = textParts.join("\n\n");
-  if (text.trim().length >= request.minTextChars) {
+  return { text: text.trimEnd(), meetsThreshold: text.trim().length >= minTextChars };
+}
+
+async function extractImagesFromPages(
+  pdf: PdfDocument,
+  effectivePages: number[],
+  maxPixels: number,
+  usePdftoppmFallback: boolean,
+  canvasModule: CanvasModule | undefined,
+  pdfBuffer: Buffer,
+): Promise<DocumentExtractedImage[]> {
+  const images: DocumentExtractedImage[] = [];
+  let remainingPixels = Math.max(1, Math.floor(maxPixels));
+
+  let tmpDir: string | undefined;
+  let pdfPath: string | undefined;
+
+  if (usePdftoppmFallback) {
+    const rand = Math.random().toString(36).slice(2, 8);
+    tmpDir = FS.mkdtempSync(`${process.env.TMPDIR ?? "/tmp"}/openclaw-pdf-`);
+    pdfPath = path.join(tmpDir!, `doc-${rand}.pdf`);
+    FS.writeFileSync(pdfPath, pdfBuffer);
+  }
+
+  try {
+    for (const pageNum of effectivePages) {
+      if (remainingPixels <= 0) {
+        break;
+      }
+
+      const page = await pdf.getPage(pageNum);
+      const viewport = page.getViewport({ scale: 1 });
+      const plan = resolveRenderPlan(viewport, remainingPixels);
+      if (!plan) {
+        break;
+      }
+
+      let pngBuffer: Buffer | null = null;
+
+      if (usePdftoppmFallback && pdfPath) {
+        pngBuffer = renderPageWithPdftoppm(pdfPath, pageNum, plan.width, plan.height);
+      } else if (canvasModule) {
+        pngBuffer = await renderPageWithCanvas(page, canvasModule, plan);
+      } else {
+        break;
+      }
+
+      if (!pngBuffer) {
+        break;
+      }
+
+      images.push({ type: "image", data: pngBuffer.toString("base64"), mimeType: "image/png" });
+      remainingPixels -= plan.pixels;
+    }
+  } finally {
+    if (tmpDir) {
+      try { FS.rmSync(tmpDir, { recursive: true }); } catch {}
+    }
+  }
+
+  return images;
+}
+
+async function extractPdfContent(
+  request: DocumentExtractionRequest,
+): Promise<DocumentExtractionResult> {
+  const pdfJsModule = await loadPdfJsModule();
+  const pdf = (await pdfJsModule.getDocument({
+    data: new Uint8Array(request.buffer),
+    disableWorker: true,
+    standardFontDataUrl: resolvePdfJsStandardFontDataPath(),
+  }).promise) as PdfDocument;
+
+  const effectivePages: number[] = request.pageNumbers
+    ? request.pageNumbers.filter((p) => p >= 1 && p <= pdf.numPages).slice(0, request.maxPages)
+    : Array.from({ length: Math.min(pdf.numPages, request.maxPages) }, (_, i) => i + 1);
+
+  const { text, meetsThreshold } = await extractTextFromPages(pdf, effectivePages, request.minTextChars);
+
+  if (meetsThreshold) {
     return { text, images: [] };
   }
 
-  let canvasModule: CanvasModule;
+  let canvasModule: CanvasModule | undefined;
+  let usePdftoppmFallback = false;
+
   try {
     canvasModule = await loadCanvasModule();
   } catch (err) {
-    request.onImageExtractionError?.(err);
-    return { text, images: [] };
+    if (isPdftoppmAvailable()) {
+      usePdftoppmFallback = true;
+    } else {
+      request.onImageExtractionError?.(err);
+      return { text, images: [] };
+    }
   }
 
-  const images: DocumentExtractedImage[] = [];
-  let remainingPixels = Math.max(1, Math.floor(request.maxPixels));
-
-  for (const pageNum of effectivePages) {
-    if (remainingPixels <= 0) {
-      break;
-    }
-    const page = await pdf.getPage(pageNum);
-    const viewport = page.getViewport({ scale: 1 });
-    const plan = resolveRenderPlan(viewport, remainingPixels);
-    if (!plan) {
-      break;
-    }
-    const scaled = page.getViewport({ scale: plan.scale });
-    const canvas = canvasModule.createCanvas(plan.width, plan.height);
-    await page.render({
-      canvas: canvas as unknown as HTMLCanvasElement,
-      viewport: scaled,
-    }).promise;
-    const png = canvas.toBuffer("image/png");
-    images.push({ type: "image", data: png.toString("base64"), mimeType: "image/png" });
-    remainingPixels -= plan.pixels;
-  }
+  const images = await extractImagesFromPages(
+    pdf,
+    effectivePages,
+    request.maxPixels,
+    usePdftoppmFallback,
+    canvasModule,
+    request.buffer,
+  );
 
   return { text, images };
 }
