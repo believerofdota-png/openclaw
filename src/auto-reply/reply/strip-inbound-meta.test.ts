@@ -69,13 +69,14 @@ describe("stripInboundMetadata", () => {
     expect(stripInboundMetadata(input)).toBe("Got it, thanks!");
   });
 
-  it("strips all six known sentinel types", () => {
+  it("strips all known generated sentinel types", () => {
     const sentinels = [
       "Conversation info (untrusted metadata):",
       "Sender (untrusted metadata):",
       "Thread starter (untrusted, for context):",
       "Replied message (untrusted, for context):",
       "Forwarded message context (untrusted metadata):",
+      "Location (untrusted metadata):",
       "Chat history since last reply (untrusted, for context):",
     ];
     for (const sentinel of sentinels) {

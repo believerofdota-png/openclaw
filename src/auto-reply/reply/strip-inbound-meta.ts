@@ -24,6 +24,7 @@ const INBOUND_META_SENTINELS = [
   "Thread starter (untrusted, for context):",
   "Replied message (untrusted, for context):",
   "Forwarded message context (untrusted metadata):",
+  "Location (untrusted metadata):",
   "Chat history since last reply (untrusted, for context):",
 ] as const;
 
