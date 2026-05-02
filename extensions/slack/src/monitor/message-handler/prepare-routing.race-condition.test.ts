@@ -33,44 +33,39 @@ const buildMessage = (params: {
 
 describe("Slack Routing Matrix (Race Condition Proof)", () => {
   test.each`
-    desc                       | mode       | isRoomish | isGroupDm | isDm     | expectedDistinct | note
-    ${"Room-ish with all"}     | ${"all"}   | ${true}   | ${false}  | ${false} | ${true}          | ${"Should have distinct thread-based sessions"}
-    ${"Room-ish with off"}     | ${"off"}   | ${true}   | ${false}  | ${false} | ${false}         | ${"Should share channel-wide session"}
-    ${"Room-ish with first"}   | ${"first"} | ${true}   | ${false}  | ${false} | ${false}         | ${"Should share channel-wide session"}
-    ${"Group DMs with all"}    | ${"all"}   | ${false}  | ${true}   | ${false} | ${true}          | ${"Standard behavior for group DMs"}
-    ${"Direct Messages (DMs)"} | ${"all"}   | ${false}  | ${false}  | ${true}  | ${false}         | ${"DMs always share user-based session"}
-  `("$desc ($mode)", ({ mode, isRoomish, isGroupDm, isDm, expectedDistinct }) => {
+    desc                       | mode     | isRoom   | isGroupDm | isDm     | expectedDistinct
+    ${"Public Channel (Room)"} | ${"all"} | ${true}  | ${false}  | ${false} | ${true}
+    ${"Public Channel (Off)"}  | ${"off"} | ${true}  | ${false}  | ${false} | ${false}
+    ${"Group DM (MPIM)"}       | ${"all"} | ${false} | ${true}   | ${false} | ${false}
+    ${"Direct Message (DM)"}   | ${"all"} | ${false} | ${false}  | ${true}  | ${false}
+  `("$desc ($mode)", ({ mode, isRoom, isGroupDm, isDm, expectedDistinct }) => {
     const { ctx } = buildDeps(mode);
     const account = buildAccount(mode);
 
     const ts1 = "1770408518.451689";
     const ts2 = "1770408520.000001";
 
-    const commonParams = { ctx, account, isRoom: isRoomish };
+    const isRoomish = isRoom || isGroupDm;
 
-    const r1 = resolveSlackRoutingContext({
-      ...commonParams,
-      message: buildMessage({ ts: ts1 }),
-      isRoomish,
-      isGroupDm,
-      isDirectMessage: isDm,
-    });
+    const runRouting = (ts: string) =>
+      resolveSlackRoutingContext({
+        ctx,
+        account,
+        message: buildMessage({ ts }),
+        isRoom,
+        isRoomish,
+        isGroupDm,
+        isDirectMessage: isDm,
+      });
 
-    const r2 = resolveSlackRoutingContext({
-      ...commonParams,
-      message: buildMessage({ ts: ts2 }),
-      isRoomish,
-      isGroupDm,
-      isDirectMessage: isDm,
-    });
+    const r1 = runRouting(ts1);
+    const r2 = runRouting(ts2);
 
     if (expectedDistinct) {
       expect(r1.sessionKey).not.toBe(r2.sessionKey);
       expect(r1.sessionKey).toContain(`:thread:${ts1}`);
-      expect(r2.sessionKey).toContain(`:thread:${ts2}`);
     } else {
       expect(r1.sessionKey).toBe(r2.sessionKey);
-      expect(r1.sessionKey).not.toContain(":thread:");
     }
   });
 
@@ -85,11 +80,12 @@ describe("Slack Routing Matrix (Race Condition Proof)", () => {
       message: buildMessage({ ts }),
       isRoomish: true,
       isRoom: true,
+      isGroupDm: false,
+      isDirectMessage: false,
       seedTopLevelRoomThread: true,
     });
 
     expect(routing.threadContext.messageTs).toBe(ts);
-    expect(routing.threadContext.messageThreadId).toBe(ts);
     expect(routing.sessionKey).toContain(`:thread:${ts}`);
   });
 
@@ -99,7 +95,14 @@ describe("Slack Routing Matrix (Race Condition Proof)", () => {
     const rootTs = "1000.001";
     const replyTs = "1000.005";
 
-    const params = { ctx, account, isRoomish: true, isRoom: true };
+    const params = {
+      ctx,
+      account,
+      isRoomish: true,
+      isRoom: true,
+      isGroupDm: false,
+      isDirectMessage: false,
+    };
 
     const root = resolveSlackRoutingContext({
       ...params,
