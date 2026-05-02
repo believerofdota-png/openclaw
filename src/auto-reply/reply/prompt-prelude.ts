@@ -14,6 +14,7 @@ export function buildReplyPromptBodies(params: {
   transcriptBody?: string;
   threadContextNote?: string;
   systemEventBlocks?: string[];
+  suppressSystemEventsInUserPrompt?: boolean;
 }): {
   mediaNote?: string;
   mediaReplyHint?: string;
@@ -21,7 +22,10 @@ export function buildReplyPromptBodies(params: {
   queuedBody: string;
   transcriptCommandBody: string;
 } {
-  const combinedEventsBlock = (params.systemEventBlocks ?? []).filter(Boolean).join("\n");
+  const combinedEventsBlock =
+    params.suppressSystemEventsInUserPrompt === true
+      ? ""
+      : (params.systemEventBlocks ?? []).filter(Boolean).join("\n");
   const prependEvents = (body: string) =>
     combinedEventsBlock ? `${combinedEventsBlock}\n\n${body}` : body;
   const bodyWithEvents = prependEvents(params.effectiveBaseBody);

@@ -701,6 +701,7 @@ export async function runPreparedReply(
       transcriptBody: transcriptBodyBase,
       threadContextNote,
       systemEventBlocks: drainedSystemEventBlocks,
+      suppressSystemEventsInUserPrompt: sessionKey === "agent:main:main",
     });
   };
   const skillResult =
@@ -953,6 +954,7 @@ export async function runPreparedReply(
       workspaceDir,
       config: cfg,
       skillsSnapshot,
+      toolsAllow: opts?.toolsAllow,
       provider,
       model,
       hasSessionModelOverride: runHasSessionModelOverride,
