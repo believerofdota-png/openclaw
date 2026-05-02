@@ -24,17 +24,23 @@ export function renderChatSessionSelect(
   state: AppViewState,
   onSwitchSession: ChatSessionSwitchHandler = () => undefined,
 ) {
-  const sessionGroups = resolveSessionOptionGroups(state, state.sessionKey, state.sessionsResult);
+  const selectableSessionKey = resolveSelectableSessionKey(state.sessionKey, state.sessionsResult);
+  const sessionGroups = resolveSessionOptionGroups(
+    state,
+    selectableSessionKey,
+    state.sessionsResult,
+  );
   const modelSelect = renderChatModelSelect(state);
   const thinkingSelect = renderChatThinkingSelect(state);
   const selectedSessionLabel =
-    sessionGroups.flatMap((group) => group.options).find((entry) => entry.key === state.sessionKey)
-      ?.label ?? state.sessionKey;
+    sessionGroups
+      .flatMap((group) => group.options)
+      .find((entry) => entry.key === selectableSessionKey)?.label ?? selectableSessionKey;
   return html`
     <div class="chat-controls__session-row">
       <label class="field chat-controls__session">
         <select
-          .value=${state.sessionKey}
+          .value=${selectableSessionKey}
           title=${selectedSessionLabel}
           ?disabled=${!state.connected || sessionGroups.length === 0}
           @change=${(e: Event) => {
@@ -57,7 +63,7 @@ export function renderChatSessionSelect(
                     html`<option
                       value=${entry.key}
                       title=${entry.title}
-                      ?selected=${entry.key === state.sessionKey}
+                      ?selected=${entry.key === selectableSessionKey}
                     >
                       ${entry.label}
                     </option>`,
@@ -69,6 +75,21 @@ export function renderChatSessionSelect(
       ${modelSelect} ${thinkingSelect}
     </div>
   `;
+}
+
+function normalizeIsolatedHeartbeatBaseSessionKey(
+  row: SessionsListResult["sessions"][number] | undefined,
+): string | undefined {
+  const base = normalizeOptionalString(row?.heartbeatIsolatedBaseSessionKey);
+  return base && base !== row?.key ? base : undefined;
+}
+
+export function resolveSelectableSessionKey(
+  sessionKey: string,
+  sessions: SessionsListResult | null | undefined,
+): string {
+  const row = sessions?.sessions?.find((candidate) => candidate.key === sessionKey);
+  return normalizeIsolatedHeartbeatBaseSessionKey(row) ?? sessionKey;
 }
 
 async function refreshSessionOptions(state: AppViewState) {
@@ -485,6 +506,7 @@ export function resolveSessionOptionGroups(
   for (const row of rows) {
     byKey.set(row.key, row);
   }
+  const activeHeartbeatBaseKey = normalizeIsolatedHeartbeatBaseSessionKey(byKey.get(sessionKey));
 
   const seenKeys = new Set<string>();
   const groups = new Map<string, SessionOptionGroup>();
@@ -526,6 +548,13 @@ export function resolveSessionOptionGroups(
   };
 
   for (const row of rows) {
+    const heartbeatBaseKey = normalizeIsolatedHeartbeatBaseSessionKey(row);
+    if (heartbeatBaseKey) {
+      if (row.key === sessionKey) {
+        addOption(heartbeatBaseKey);
+      }
+      continue;
+    }
     if (row.key !== sessionKey && (row.kind === "global" || row.kind === "unknown")) {
       continue;
     }
@@ -534,7 +563,7 @@ export function resolveSessionOptionGroups(
     }
     addOption(row.key);
   }
-  addOption(sessionKey);
+  addOption(activeHeartbeatBaseKey ?? sessionKey);
 
   for (const group of groups.values()) {
     const counts = new Map<string, number>();

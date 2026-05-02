@@ -753,6 +753,80 @@ describe("sendChatMessage", () => {
     expect(state.chatMessages).toHaveLength(1);
   });
 
+  it("routes sends from an isolated heartbeat session back to its base session", async () => {
+    const request = vi.fn().mockResolvedValue({ runId: "run-1", status: "started" });
+    const state = createState({
+      connected: true,
+      client: { request } as unknown as ChatState["client"],
+      sessionKey: "agent:main:main:heartbeat",
+    }) as ChatState & {
+      sessionsResult: {
+        sessions: Array<{ key: string; heartbeatIsolatedBaseSessionKey?: string }>;
+      };
+    };
+    state.sessionsResult = {
+      sessions: [
+        {
+          key: "agent:main:main:heartbeat",
+          heartbeatIsolatedBaseSessionKey: "agent:main:main",
+        },
+      ],
+    };
+
+    await sendChatMessage(state, "hello");
+
+    expect(state.sessionKey).toBe("agent:main:main");
+    expect(request).toHaveBeenCalledWith(
+      "chat.send",
+      expect.objectContaining({
+        sessionKey: "agent:main:main",
+        message: "hello",
+      }),
+    );
+  });
+
+  it("keeps stale isolated heartbeat sends on the base session for final events", async () => {
+    const request = vi.fn().mockResolvedValue({ runId: "run-1", status: "started" });
+    const state = createState({
+      connected: true,
+      client: { request } as unknown as ChatState["client"],
+      sessionKey: "agent:main:main:heartbeat",
+    }) as ChatState & {
+      sessionsResult: {
+        sessions: Array<{ key: string; heartbeatIsolatedBaseSessionKey?: string }>;
+      };
+    };
+    state.sessionsResult = {
+      sessions: [
+        {
+          key: "agent:main:main:heartbeat",
+          heartbeatIsolatedBaseSessionKey: "agent:main:main",
+        },
+      ],
+    };
+
+    const runId = await sendChatMessage(state, "hello");
+
+    expect(runId).toBeTruthy();
+    expect(state.sessionKey).toBe("agent:main:main");
+    expect(
+      handleChatEvent(state, {
+        runId: runId ?? undefined,
+        sessionKey: "agent:main:main",
+        state: "final",
+        message: {
+          role: "assistant",
+          content: [{ type: "text", text: "done" }],
+        },
+      }),
+    ).toBe("final");
+    expect(state.chatRunId).toBe(null);
+    expect(state.chatMessages).toEqual([
+      expect.objectContaining({ role: "user" }),
+      expect.objectContaining({ role: "assistant" }),
+    ]);
+  });
+
   it("serializes non-image chat attachments as files", async () => {
     const request = vi.fn().mockResolvedValue({ runId: "run-1", status: "started" });
     const state = createState({

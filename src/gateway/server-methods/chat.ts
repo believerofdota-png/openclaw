@@ -1902,8 +1902,16 @@ export const chatHandlers: GatewayRequestHandlers = {
       );
       return;
     }
-    const rawSessionKey = p.sessionKey;
-    const { cfg, entry, canonicalKey: sessionKey } = loadSessionEntry(rawSessionKey);
+    let rawSessionKey = p.sessionKey;
+    let { cfg, entry, canonicalKey: sessionKey } = loadSessionEntry(rawSessionKey);
+    const heartbeatBaseSessionKey =
+      typeof entry?.heartbeatIsolatedBaseSessionKey === "string"
+        ? entry.heartbeatIsolatedBaseSessionKey.trim()
+        : "";
+    if (heartbeatBaseSessionKey && heartbeatBaseSessionKey !== sessionKey) {
+      rawSessionKey = heartbeatBaseSessionKey;
+      ({ cfg, entry, canonicalKey: sessionKey } = loadSessionEntry(rawSessionKey));
+    }
     const deletedAgentId = resolveDeletedAgentIdFromSessionKey(cfg, sessionKey);
     if (deletedAgentId !== null) {
       respond(
