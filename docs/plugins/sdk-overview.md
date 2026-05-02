@@ -133,7 +133,7 @@ plugins.
 
 | Method                                                                   | Contract it owns                                                                  |
 | ------------------------------------------------------------------------ | --------------------------------------------------------------------------------- |
-| `api.registerSessionExtension(...)`                                      | Plugin-owned, JSON-compatible session state projected through Gateway sessions    |
+| `api.registerSessionExtension(...)`                                      | Plugin-owned state for `pluginExtensions` or guarded `SessionEntry` slot mirrors  |
 | `api.enqueueNextTurnInjection(...)`                                      | Durable exactly-once context injected into the next agent turn for one session    |
 | `api.registerTrustedToolPolicy(...)`                                     | Bundled/trusted pre-plugin tool policy that can block or rewrite tool params      |
 | `api.registerToolMetadata(...)`                                          | Tool catalog display metadata without changing the tool implementation            |
