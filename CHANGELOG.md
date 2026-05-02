@@ -40,6 +40,7 @@ Docs: https://docs.openclaw.ai
 - Setup/TUI: bound the Terminal hatch bootstrap run so a stalled provider request times out instead of leaving first-run hatching stuck behind the watchdog. (#76241) Thanks @joshavant.
 - Plugins/Codex: allow the official npm Codex plugin to install without the unsafe-install override, keep `/codex` command ownership, and cover the real npm Docker live path through managed `.openclaw/npm` dependencies plus uninstall failure proof.
 - Gateway/status: add concrete service, config, listener-owner, and log collection next steps when gateway probes fail and Bonjour finds no local gateway, so frozen or port-conflict reports include the data needed for root-cause triage. Refs #49012. Thanks @vincentkoc.
+- Plugins/memory-lancedb: add configurable `embedding.timeoutMs` and `embedding.maxRetries` for OpenAI-compatible embedding requests, validated and clamped to safe ranges with silent fallback to SDK defaults on out-of-bounds input. (#56532) Thanks @amittell.
 
 ## 2026.5.2
 
