@@ -1,3 +1,4 @@
+import type { StreamFn } from "@mariozechner/pi-agent-core";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { OpenClawConfig } from "../../../config/config.js";
 import {
@@ -6,6 +7,8 @@ import {
   resolveLlmIdleTimeoutMs,
   streamWithIdleTimeout,
 } from "./llm-idle-timeout.js";
+
+type StreamFnArgs = Parameters<StreamFn>;
 
 describe("resolveLlmIdleTimeoutMs", () => {
   it("returns default when config is undefined", () => {
@@ -265,9 +268,7 @@ describe("streamWithIdleTimeout", () => {
       simulatedRetries: number;
       timeoutMs: number;
     }): Promise<number> {
-      const model = {} as Parameters<typeof params.baseFn>[0];
-      const context = {} as Parameters<typeof params.baseFn>[1];
-      const opts = {} as Parameters<typeof params.baseFn>[2];
+      const [model, context, opts] = [{}, {}, {}] as unknown as StreamFnArgs;
 
       // We deliberately keep looping past the cap so a regression where the
       // breaker stops refusing after some count is exposed by baseFn.calls
