@@ -13,6 +13,7 @@ Docs: https://docs.openclaw.ai
 
 ### Fixes
 
+- Agents/idle-timeout: add a cost-runaway breaker to the outer run retry loop that halts further attempts after 5 consecutive idle timeouts where the model produced zero output tokens, so a wedged provider can no longer fan paid model calls out across the whole profile/model failover chain. Lives at the run loop level on purpose because the per-attempt session and stream-timeout wrapper are recreated on every iteration and a wrapper-local counter would reset every time. Resets the moment any attempt produces output, so slow-but-responsive streams are not falsely tripped. Fixes #76293.
 - Maintainer workflow: push prepared PR heads through GitHub's verified commit API by default and require an explicit override before git-protocol pushes can publish unsigned commits. Thanks @BunsDev.
 - Feishu: resolve setup/status probes through the selected/default account so multi-account configs with account-scoped app credentials show as configured and probeable. Fixes #72930. Thanks @brokemac79.
 - Gateway/responses: emit every client tool call from `/v1/responses` JSON and SSE responses when the agent invokes multiple client tools in a single turn, so multi-tool plans, graph orchestration calls, and similar batched flows no longer drop every call but the last. Fixes #52288. Thanks @CharZhou and @bonelli.
