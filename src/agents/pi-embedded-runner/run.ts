@@ -163,6 +163,22 @@ import { createUsageAccumulator, mergeUsageIntoAccumulator } from "./usage-accum
 type ApiKeyInfo = ResolvedProviderAuth;
 
 const MAX_SAME_MODEL_IDLE_TIMEOUT_RETRIES = 1;
+/**
+ * Cap on consecutive attempts where the model produced ZERO output tokens
+ * AND ended in an idle timeout, before the outer run loop refuses to start
+ * another attempt. Distinct from MAX_SAME_MODEL_IDLE_TIMEOUT_RETRIES (which
+ * gates one extra retry on the same model before failover) and
+ * MAX_RUN_LOOP_ITERATIONS (the broad backstop across all retry reasons).
+ *
+ * This one fires regardless of profile/auth/model failover so a wedged
+ * provider cannot fan out paid model calls across every fallback profile in
+ * sequence. Resets the moment any attempt produces output tokens, so a slow
+ * but responsive stream is never falsely tripped.
+ *
+ * See issue #76293 for the original report (single heartbeat fire generating
+ * 761-1384 paid Anthropic calls in 60 seconds, costing $20-30 per incident).
+ */
+const MAX_CONSECUTIVE_IDLE_TIMEOUTS_BEFORE_OUTPUT = 5;
 const EMBEDDED_RUN_LANE_TIMEOUT_GRACE_MS = 30_000;
 const MID_TURN_PRECHECK_CONTINUATION_PROMPT =
   "Continue from the current transcript after the latest tool result. Do not repeat the original user request, and do not rerun completed tools unless the transcript shows they are still needed.";
@@ -755,6 +771,13 @@ export async function runEmbeddedPiAgent(
       let reasoningOnlyRetryAttempts = 0;
       let emptyResponseRetryAttempts = 0;
       let sameModelIdleTimeoutRetries = 0;
+      // Tracks the consecutive idle timeouts where the model produced no
+      // tokens. Survives across attempt boundaries and across profile/model
+      // failover, so a wedged provider can't fan paid calls out across the
+      // whole fallback chain. Resets to 0 the moment any attempt produces
+      // output tokens (slow-but-responsive streams keep working). See
+      // MAX_CONSECUTIVE_IDLE_TIMEOUTS_BEFORE_OUTPUT and #76293.
+      let consecutiveIdleTimeoutsBeforeOutput = 0;
       let lastRetryFailoverReason: FailoverReason | null = null;
       let planningOnlyRetryInstruction: string | null = null;
       let reasoningOnlyRetryInstruction: string | null = null;
@@ -1162,6 +1185,61 @@ export async function runEmbeddedPiAgent(
           // reflects current context usage, not accumulated tool-loop usage.
           lastRunPromptUsage = lastAssistantUsage ?? attemptUsage;
           lastTurnTotal = lastAssistantUsage?.total ?? attemptUsage?.total;
+          // Idle-timeout cost-runaway breaker (#76293). Lives at the run loop
+          // level on purpose. The previous attempt's wrapper instance is gone
+          // by the time the next attempt starts, so a wrapper-local counter
+          // would reset on every iteration and the cap would never trip.
+          // Counts attempts that ended in an idle timeout AND produced ZERO
+          // output tokens, so a slow-but-responsive stream (model produced
+          // some output then stalled) is NOT treated as a wedged provider
+          // and does not poison the breaker. Resets immediately when any
+          // attempt produces output.
+          const attemptOutputTokens = attemptUsage?.output ?? 0;
+          if (idleTimedOut && attemptOutputTokens === 0) {
+            consecutiveIdleTimeoutsBeforeOutput += 1;
+          } else if (attemptOutputTokens > 0) {
+            consecutiveIdleTimeoutsBeforeOutput = 0;
+          }
+          if (
+            consecutiveIdleTimeoutsBeforeOutput >= MAX_CONSECUTIVE_IDLE_TIMEOUTS_BEFORE_OUTPUT
+          ) {
+            const breakerMessage =
+              `Idle-timeout cost-runaway breaker tripped: ` +
+              `${consecutiveIdleTimeoutsBeforeOutput} consecutive idle timeouts ` +
+              `with no model output (cap=${MAX_CONSECUTIVE_IDLE_TIMEOUTS_BEFORE_OUTPUT}). ` +
+              `Halting further attempts to bound paid model calls. ` +
+              `See issue #76293.`;
+            log.error(
+              `[idle-timeout-breaker] sessionKey=${params.sessionKey ?? params.sessionId} ` +
+                `provider=${provider}/${modelId} ` +
+                `consecutive=${consecutiveIdleTimeoutsBeforeOutput} ` +
+                `cap=${MAX_CONSECUTIVE_IDLE_TIMEOUTS_BEFORE_OUTPUT}`,
+            );
+            const breakerDecision = resolveRunFailoverDecision({
+              stage: "retry_limit",
+              fallbackConfigured,
+              failoverReason: lastRetryFailoverReason,
+            });
+            return handleRetryLimitExhaustion({
+              message: breakerMessage,
+              decision: breakerDecision,
+              provider,
+              model: modelId,
+              profileId: lastProfileId,
+              durationMs: Date.now() - started,
+              agentMeta: buildErrorAgentMeta({
+                sessionId: activeSessionId,
+                provider,
+                model: model.id,
+                contextTokens: ctxInfo.tokens,
+                usageAccumulator,
+                lastRunPromptUsage,
+                lastTurnTotal,
+              }),
+              replayInvalid: accumulatedReplayState.replayInvalid ? true : undefined,
+              livenessState: "blocked",
+            });
+          }
           const attemptCompactionCount = Math.max(0, attempt.compactionCount ?? 0);
           autoCompactionCount += attemptCompactionCount;
           if (
