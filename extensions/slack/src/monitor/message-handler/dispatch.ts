@@ -30,7 +30,7 @@ import type { ReplyDispatchKind, ReplyPayload } from "openclaw/plugin-sdk/reply-
 import { danger, logVerbose, shouldLogVerbose } from "openclaw/plugin-sdk/runtime-env";
 import { resolvePinnedMainDmOwnerFromAllowlist } from "openclaw/plugin-sdk/security-runtime";
 import { normalizeOptionalLowercaseString } from "openclaw/plugin-sdk/text-runtime";
-import { reactSlackMessage, removeSlackReaction } from "../../actions.js";
+import { deleteSlackMessage, reactSlackMessage, removeSlackReaction } from "../../actions.js";
 import { createSlackDraftStream } from "../../draft-stream.js";
 import { normalizeSlackOutboundText } from "../../format.js";
 import {
@@ -120,13 +120,14 @@ export function shouldEnableSlackPreviewStreaming(params: {
   isDirectMessage: boolean;
   threadTs?: string;
 }): boolean {
-  if (params.mode === "off") {
-    return false;
-  }
-  if (!params.isDirectMessage) {
-    return true;
-  }
-  return Boolean(params.threadTs);
+  // Always enable preview streaming for any non-off mode, regardless of
+  // channel type. The earlier "DM without a reply thread" carve-out
+  // suppressed the draft preview in the most common Slack scenario
+  // (DMs with the bot, where replies don't auto-thread by default).
+  // That meant every mid-turn tool/block payload fell back to a fresh
+  // chat.postMessage, fanning out per tool call. Editing a single
+  // "Working…" preview via chat.update is the correct UX for DMs too.
+  return params.mode !== "off";
 }
 
 export function shouldInitializeSlackDraftStream(params: {
@@ -786,6 +787,28 @@ export async function dispatchPreparedSlackMessage(prepared: PreparedSlackMessag
       const slackBlocks = readSlackReplyBlocks(payload);
       const trimmedFinalText = reply.trimmedText;
 
+      // Final transition for an ephemeral bullet-only preview: delete the
+      // Working… draft instead of folding it into the final answer via
+      // deliverFinalizableDraftPreview's chat.update. The user wants the
+      // tool scaffolding gone at the end of the turn; the final answer
+      // posts as a fresh permanent message via deliverNormally.
+      if (
+        info.kind === "final" &&
+        currentDraftKind === "bullets" &&
+        draftStream &&
+        !reply.hasMedia &&
+        !payload.isError &&
+        trimmedFinalText.length > 0
+      ) {
+        await deleteBulletPreview();
+        currentDraftKind = null;
+        previewToolProgressLines = [];
+        appendRenderedText = "";
+        appendSourceText = "";
+        await deliverNormally({ payload, kind: info.kind });
+        return;
+      }
+
       if (previewStreamingEnabled && streamMode === "status_final" && hasStreamedMessage) {
         try {
           const statusChannelId = draftStream?.channelId();
@@ -908,6 +931,59 @@ export async function dispatchPreparedSlackMessage(prepared: PreparedSlackMessag
   let appendSourceText = "";
   let statusUpdateCount = 0;
 
+  // Telegram-parity tool ephemerality. The current draftStream message is
+  // either:
+  //   "narrative" — an agent text segment (partial-streamed prose or a
+  //                 block reply containing real content). We KEEP these
+  //                 as permanent Slack messages and rotate (forceNewMessage)
+  //                 to start a fresh draft for the next segment.
+  //   "bullets"   — an ephemeral `Working…\n• …` tool-progress preview.
+  //                 We DELETE the underlying Slack message (chat.delete)
+  //                 and forceNewMessage the draftStream at every transition
+  //                 out: turning into narrative, finalizing the turn,
+  //                 rotating on assistant boundary, or cleanup. The user
+  //                 sees the bullets in real time while the agent is
+  //                 working, but the channel ends the turn with only the
+  //                 agent's text content visible.
+  //   null        — no content has been written to the current draft yet.
+  let currentDraftKind: "narrative" | "bullets" | null = null;
+
+  // Delete the current bullet preview message (chat.delete) AND reset the
+  // draftStream's cached IDs WITHOUT stopping the underlying loop. Why we
+  // can't just call draftStream.clear(): clear() calls discardPending()
+  // which calls stop(), permanently halting the stream — subsequent
+  // draftStream.update() calls in the same turn are silently ignored.
+  // This direct delete + forceNewMessage approach keeps the stream
+  // reusable for the next phase (narrative or another bullet burst).
+  //
+  // Critical: draftStream.flush() is awaited FIRST to drain any in-flight
+  // send/edit. Without that, an in-flight `Working…` send could complete
+  // AFTER we forceNewMessage and capture undefined IDs — leaving an
+  // orphan preview message in the channel that nothing will ever delete.
+  // flush() commits any pending text and waits for in-flight, so when we
+  // read channelId/messageId next, they point to the message that
+  // actually exists in Slack.
+  const deleteBulletPreview = async (): Promise<void> => {
+    if (!draftStream) {
+      return;
+    }
+    await draftStream.flush();
+    const channelId = draftStream.channelId();
+    const messageId = draftStream.messageId();
+    draftStream.forceNewMessage();
+    if (!channelId || !messageId) {
+      return;
+    }
+    try {
+      await deleteSlackMessage(channelId, messageId, {
+        token: ctx.botToken,
+        accountId: account.accountId,
+      });
+    } catch (err) {
+      logVerbose(`slack: bullet preview delete failed: ${formatErrorMessage(err)}`);
+    }
+  };
+
   const pushPreviewToolProgress = (line?: string) => {
     if (!draftStream || !previewToolProgressEnabled || previewToolProgressSuppressed) {
       return;
@@ -921,17 +997,43 @@ export async function dispatchPreparedSlackMessage(prepared: PreparedSlackMessag
     if (previous === escaped) {
       return;
     }
+    // Transition narrative → bullets: rotate so the current narrative
+    // draft is preserved as a permanent Slack message, and a fresh draft
+    // begins to host the ephemeral bullet preview.
+    if (currentDraftKind === "narrative") {
+      draftStream.forceNewMessage();
+      previewToolProgressLines = [];
+      appendRenderedText = "";
+      appendSourceText = "";
+      statusUpdateCount = 0;
+    }
     previewToolProgressLines = [...previewToolProgressLines, escaped].slice(-8);
     draftStream.update(
       ["Working…", ...previewToolProgressLines.map((entry) => `• ${entry}`)].join("\n"),
     );
     hasStreamedMessage = true;
+    currentDraftKind = "bullets";
   };
 
-  const updateDraftFromPartial = (text?: string) => {
+  const updateDraftFromPartial = async (text?: string) => {
     const trimmed = text?.trimEnd();
     if (!trimmed) {
       return;
+    }
+
+    // Transition bullets → narrative: delete the ephemeral bullet-only
+    // draft (chat.delete) and reset draftStream's cached IDs so the next
+    // update() creates a fresh permanent message hosting the agent's
+    // narrative text. We CANNOT use draftStream.clear() here — clear()
+    // calls discardPending() which calls stop(), permanently halting
+    // the stream and silently dropping every later update() in this
+    // turn. deleteBulletPreview keeps the stream reusable.
+    if (currentDraftKind === "bullets" && draftStream) {
+      await deleteBulletPreview();
+      previewToolProgressLines = [];
+      appendRenderedText = "";
+      appendSourceText = "";
+      statusUpdateCount = 0;
     }
 
     previewToolProgressSuppressed = true;
@@ -950,6 +1052,7 @@ export async function dispatchPreparedSlackMessage(prepared: PreparedSlackMessag
       }
       draftStream?.update(next.rendered);
       hasStreamedMessage = true;
+      currentDraftKind = "narrative";
       return;
     }
 
@@ -960,22 +1063,42 @@ export async function dispatchPreparedSlackMessage(prepared: PreparedSlackMessag
       }
       draftStream?.update(buildStatusFinalPreviewText(statusUpdateCount));
       hasStreamedMessage = true;
+      currentDraftKind = "narrative";
       return;
     }
 
     draftStream?.update(trimmed);
     hasStreamedMessage = true;
+    currentDraftKind = "narrative";
   };
   const onDraftBoundary = !shouldUseDraftStream
     ? undefined
     : async () => {
-        if (hasStreamedMessage) {
+        // Boundary handling preserves agent text segments and discards
+        // ephemeral tool-only previews:
+        //
+        //   currentDraftKind === "narrative" : the draft holds an agent
+        //     text segment. Rotate (forceNewMessage) so it becomes a
+        //     permanent Slack message and the next segment starts in a
+        //     fresh draft.
+        //
+        //   currentDraftKind === "bullets"   : the draft is a Working…
+        //     preview only. Delete it (chat.delete) — it was scaffolding
+        //     for a tool burst that has now ended; nothing to preserve.
+        //
+        //   currentDraftKind === null        : nothing to do.
+        if (currentDraftKind === "narrative") {
           draftStream?.forceNewMessage();
-          hasStreamedMessage = false;
-          appendRenderedText = "";
-          appendSourceText = "";
-          statusUpdateCount = 0;
+        } else if (currentDraftKind === "bullets") {
+          // Use deleteBulletPreview — NOT draftStream.clear() — so the
+          // stream stays usable for the next phase. clear() would call
+          // stop() and silently drop subsequent updates this turn.
+          await deleteBulletPreview();
         }
+        currentDraftKind = null;
+        appendRenderedText = "";
+        appendSourceText = "";
+        statusUpdateCount = 0;
         previewToolProgressSuppressed = false;
         previewToolProgressLines = [];
       };
@@ -1031,7 +1154,7 @@ export async function dispatchPreparedSlackMessage(prepared: PreparedSlackMessag
                   : !previewStreamingEnabled
                     ? undefined
                     : async (payload) => {
-                        updateDraftFromPartial(payload.text);
+                        await updateDraftFromPartial(payload.text);
                       },
                 onAssistantMessageStart: onDraftBoundary,
                 onReasoningEnd: onDraftBoundary,
@@ -1095,6 +1218,17 @@ export async function dispatchPreparedSlackMessage(prepared: PreparedSlackMessag
   } catch (err) {
     dispatchError = err;
   } finally {
+    // If the dispatch ended with a bullet-only Working… preview still
+    // open (e.g. error path, or the final answer arrived with media that
+    // forced deliverNormally elsewhere), delete it so the channel
+    // doesn't keep a dangling scaffolding message. Use deleteBulletPreview
+    // (not draftStream.clear) so the stream remains usable for any
+    // late-arriving deliveries; the discardPending+stop in the next
+    // statement is the deliberate end-of-dispatch teardown.
+    if (currentDraftKind === "bullets" && draftStream) {
+      await deleteBulletPreview();
+      currentDraftKind = null;
+    }
     await draftStream?.discardPending();
     if (!dispatchSettledBeforeStart) {
       markDispatchIdle();
