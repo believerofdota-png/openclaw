@@ -386,6 +386,8 @@ type DailyIngestionBatch = {
 type DailyIngestionFileState = {
   mtimeMs: number;
   size: number;
+  /** Last dreaming calendar day bucket (YYYY-MM-DD) this file contributed daily ingestion signals on. */
+  lastDreamingDayIngested?: string;
 };
 
 type DailyIngestionState = {
@@ -417,9 +419,13 @@ function normalizeDailyIngestionState(raw: unknown): DailyIngestionState {
     if (!Number.isFinite(mtimeMs) || mtimeMs < 0 || !Number.isFinite(size) || size < 0) {
       continue;
     }
+    const dayRaw =
+      typeof file.lastDreamingDayIngested === "string" ? file.lastDreamingDayIngested.trim() : "";
+    const lastDreamingDayIngested = /^\d{4}-\d{2}-\d{2}$/.test(dayRaw) ? dayRaw : undefined;
     files[key] = {
       mtimeMs: Math.floor(mtimeMs),
       size: Math.floor(size),
+      ...(lastDreamingDayIngested ? { lastDreamingDayIngested } : {}),
     };
   }
   return {
@@ -1065,6 +1071,8 @@ async function collectDailyIngestionBatches(params: {
   lookbackDays: number;
   limit: number;
   nowMs: number;
+  /** Current dreaming run calendar day bucket (timezone-aware). Used to re-ingest unchanged daily notes once per new day for promotion signals. */
+  ingestionDreamingDay: string;
   state: DailyIngestionState;
 }): Promise<DailyIngestionCollectionResult> {
   const memoryDir = path.join(params.workspaceDir, "memory");
@@ -1119,10 +1127,21 @@ async function collectDailyIngestionBatches(params: {
       previous !== undefined &&
       previous.mtimeMs === fingerprint.mtimeMs &&
       previous.size === fingerprint.size;
+    const prevDreamDay =
+      typeof previous?.lastDreamingDayIngested === "string" &&
+      /^\d{4}-\d{2}-\d{2}$/.test(previous.lastDreamingDayIngested.trim())
+        ? previous.lastDreamingDayIngested.trim()
+        : "";
     if (!unchanged) {
       changed = true;
-    } else {
+    } else if (prevDreamDay === params.ingestionDreamingDay) {
+      nextFiles[relativePath] = {
+        ...fingerprint,
+        lastDreamingDayIngested: prevDreamDay,
+      };
       continue;
+    } else {
+      changed = true;
     }
 
     const raw = await fs.readFile(filePath, "utf-8").catch((err: unknown) => {
@@ -1155,6 +1174,10 @@ async function collectDailyIngestionBatches(params: {
     }
     batches.push({ day: file.day, results });
     total += results.length;
+    nextFiles[relativePath] = {
+      ...fingerprint,
+      lastDreamingDayIngested: params.ingestionDreamingDay,
+    };
     if (total >= totalCap) {
       break;
     }
@@ -1189,14 +1212,15 @@ async function ingestDailyMemorySignals(params: {
   timezone?: string;
 }): Promise<void> {
   const state = await readDailyIngestionState(params.workspaceDir);
+  const ingestionDayBucket = formatMemoryDreamingDay(params.nowMs, params.timezone);
   const collected = await collectDailyIngestionBatches({
     workspaceDir: params.workspaceDir,
     lookbackDays: params.lookbackDays,
     limit: params.limit,
     nowMs: params.nowMs,
+    ingestionDreamingDay: ingestionDayBucket,
     state,
   });
-  const ingestionDayBucket = formatMemoryDreamingDay(params.nowMs, params.timezone);
   for (const batch of collected.batches) {
     await recordShortTermRecalls({
       workspaceDir: params.workspaceDir,
