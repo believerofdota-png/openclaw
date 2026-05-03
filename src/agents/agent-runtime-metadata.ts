@@ -43,12 +43,12 @@ function resolveEffectiveFallback(params: {
   agentPolicy?: AgentRuntimePolicyConfig;
   defaultsPolicy?: AgentRuntimePolicyConfig;
 }): EmbeddedAgentHarnessFallback | undefined {
-  if (params.envFallback) {
-    return params.envFallback;
+  if (isPluginAgentRuntime(params.runtime)) {
+    return "none";
   }
 
-  if (params.envRuntime && isPluginAgentRuntime(params.runtime)) {
-    return normalizeAgentHarnessFallback(undefined, params.runtime);
+  if (params.envFallback) {
+    return params.envFallback;
   }
 
   if (params.agentPolicy?.id) {
