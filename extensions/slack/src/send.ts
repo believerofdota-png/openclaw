@@ -37,6 +37,7 @@ const SLACK_DNS_RETRY_ATTEMPTS = 2;
 const SLACK_DNS_RETRY_BASE_DELAY_MS = 250;
 const slackDmChannelCache = new Map<string, string>();
 const slackSendQueues = new Map<string, Promise<void>>();
+const SLACK_TRANSIENT_SEND_RETRY_DELAYS_MS = [500, 1500, 3000] as const;
 
 type SlackRecipient =
   | {
@@ -227,6 +228,76 @@ function isSlackCustomizeScopeError(err: unknown): boolean {
   return scopes.includes("chat:write.customize");
 }
 
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function getErrorCode(err: unknown): string | undefined {
+  if (!err || typeof err !== "object") {
+    return undefined;
+  }
+  const obj = err as { code?: unknown; original?: unknown };
+  const code = obj.code;
+  if (typeof code !== "string") {
+    return undefined;
+  }
+  // @slack/web-api wraps network errors as slack_webapi_request_error and stores
+  // the underlying error in .original (attachOriginalToWebAPIRequestError defaults
+  // to true). Unwrap one level so callers can match the real network error code
+  // (EPIPE, ECONNRESET, etc.) instead of always seeing the wrapper code.
+  if (code === "slack_webapi_request_error" && obj.original && typeof obj.original === "object") {
+    const originalCode = (obj.original as { code?: unknown }).code;
+    if (typeof originalCode === "string") {
+      return originalCode;
+    }
+  }
+  return code;
+}
+
+function classifyTransientSlackSendError(err: unknown): string | undefined {
+  const code = getErrorCode(err);
+  if (
+    code === "EPIPE" ||
+    code === "ECONNRESET" ||
+    code === "ETIMEDOUT" ||
+    code === "ECONNABORTED"
+  ) {
+    return code;
+  }
+
+  const message = err instanceof Error ? err.message.toLowerCase() : String(err).toLowerCase();
+  if (message.includes("client has no active connection")) {
+    return "socket_no_active_connection";
+  }
+  if (message.includes("client is not ready")) {
+    return "socket_client_not_ready";
+  }
+  return undefined;
+}
+
+async function postSlackMessageWithTransientRetry<T>(
+  post: () => Promise<T>,
+  context: { channelId: string; threadTs?: string },
+): Promise<T> {
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      return await post();
+    } catch (err) {
+      const reason = classifyTransientSlackSendError(err);
+      const delayMs = SLACK_TRANSIENT_SEND_RETRY_DELAYS_MS[attempt];
+      if (!reason || delayMs == null) {
+        throw err;
+      }
+      logVerbose(
+        `slack send: transient delivery failure reason=${reason} channel=${context.channelId}${
+          context.threadTs ? ` thread=${context.threadTs}` : ""
+        } retry=${attempt + 1}/${SLACK_TRANSIENT_SEND_RETRY_DELAYS_MS.length} delayMs=${delayMs}`,
+      );
+      await sleep(delayMs);
+    }
+  }
+}
+
 async function postSlackMessageBestEffort(params: {
   client: WebClient;
   channelId: string;
@@ -241,13 +312,18 @@ async function postSlackMessageBestEffort(params: {
     thread_ts: params.threadTs,
     ...(params.blocks?.length ? { blocks: params.blocks } : {}),
   };
+  const identity = params.identity;
   const postChatMessage = params.client.chat.postMessage.bind(params.client.chat);
+  const postWithRetries = <T>(post: () => Promise<T>) =>
+    postSlackMessageWithTransientRetry(() => withSlackDnsRequestRetry("chat.postMessage", post), {
+      channelId: params.channelId,
+      threadTs: params.threadTs,
+    });
   try {
     // Slack Web API types model icon_url and icon_emoji as mutually exclusive.
     // Build payloads in explicit branches so TS and runtime stay aligned.
-    const identity = params.identity;
     if (identity?.iconUrl) {
-      return await withSlackDnsRequestRetry("chat.postMessage", () =>
+      return await postWithRetries(() =>
         postChatMessage({
           ...basePayload,
           ...(identity.username ? { username: identity.username } : {}),
@@ -256,7 +332,7 @@ async function postSlackMessageBestEffort(params: {
       );
     }
     if (identity?.iconEmoji) {
-      return await withSlackDnsRequestRetry("chat.postMessage", () =>
+      return await postWithRetries(() =>
         postChatMessage({
           ...basePayload,
           ...(identity.username ? { username: identity.username } : {}),
@@ -264,7 +340,7 @@ async function postSlackMessageBestEffort(params: {
         }),
       );
     }
-    return await withSlackDnsRequestRetry("chat.postMessage", () =>
+    return await postWithRetries(() =>
       postChatMessage({
         ...basePayload,
         ...(identity?.username ? { username: identity.username } : {}),
@@ -275,7 +351,7 @@ async function postSlackMessageBestEffort(params: {
       throw err;
     }
     logVerbose("slack send: missing chat:write.customize, retrying without custom identity");
-    return withSlackDnsRequestRetry("chat.postMessage", () => postChatMessage(basePayload));
+    return postWithRetries(() => postChatMessage(basePayload));
   }
 }
 
