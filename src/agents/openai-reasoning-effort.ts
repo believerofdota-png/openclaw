@@ -80,6 +80,9 @@ export function resolveOpenAISupportedReasoningEfforts(
   if (/^gpt-5\.[2-9](?:\.\d+)?-pro(?:-|$)/u.test(id)) {
     return GPT_PRO_REASONING_EFFORTS;
   }
+  if (/^gpt-5\.4-mini(?:-|$)/u.test(id)) {
+    return [];
+  }
   if (/^gpt-5\.[2-9](?:\.\d+)?(?:-|$)/u.test(id)) {
     return GPT_52_REASONING_EFFORTS;
   }

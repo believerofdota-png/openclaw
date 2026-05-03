@@ -13,6 +13,14 @@ describe("OpenAI reasoning effort support", () => {
     expect(resolveOpenAIReasoningEffortForModel({ model, effort: "xhigh" })).toBe("xhigh");
   });
 
+  it.each([
+    { provider: "openai", id: "gpt-5.4-mini" },
+    { provider: "openai", id: "gpt-5.4-mini-fast" },
+  ])("omits reasoning_effort for $provider/$id in chat/completions", (model) => {
+    expect(resolveOpenAISupportedReasoningEfforts(model)).toHaveLength(0);
+    expect(resolveOpenAIReasoningEffortForModel({ model, effort: "medium" })).toBeUndefined();
+  });
+
   it("does not downgrade xhigh when Pi compat metadata declares it explicitly", () => {
     const model = {
       provider: "openai-codex",
