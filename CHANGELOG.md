@@ -6,6 +6,7 @@ Docs: https://docs.openclaw.ai
 
 ### Changes
 
+- Sessions/cleanup: `openclaw sessions cleanup` now prunes leftover archived transcript files (`<sessionId>.jsonl.deleted.<ts>`, `<sessionId>.jsonl.reset.<ts>`) past their retention windows and removes orphaned compaction checkpoint files (`<sessionId>.checkpoint.<uuid>.jsonl`) for sessions no longer in the index. The JSON summary gains an `archivedFiles` field reporting scanned/removed counts and bytes freed; `--dry-run` reports the same orphan-checkpoint set as `--enforce`. Fixes #75658.
 - Plugins/onboarding: let Manual setup install optional official plugins, including ClawHub-backed diagnostics with npm fallback, and expose the external Codex plugin as a selectable provider setup choice. Thanks @vincentkoc.
 - Plugins/CLI: include package dependency install state in `openclaw plugins list --json` so scripts can spot missing plugin dependencies without runtime-loading plugins.
 - Plugins/update: on the beta OpenClaw update channel, default-line npm and ClawHub plugin updates try `@beta` first and fall back to default/latest when no plugin beta release exists.
