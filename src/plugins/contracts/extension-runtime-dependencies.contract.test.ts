@@ -21,6 +21,11 @@ const INDIRECT_RUNTIME_DEPENDENCIES = new Map<string, Set<string>>([
     new Set(["zod"]),
   ],
   [
+    "extensions/tlon",
+    // Tlon exposes the packaged skill path through openclaw.plugin.json rather than importing it.
+    new Set(["@tloncorp/tlon-skill"]),
+  ],
+  [
     "extensions/whatsapp",
     // Baileys loads jimp as an optional peer when it needs media thumbnails.
     new Set(["jimp"]),
