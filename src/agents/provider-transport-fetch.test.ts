@@ -232,20 +232,24 @@ describe("buildGuardedModelFetch", () => {
     const response = await buildGuardedModelFetch(model)("https://api.openai.com/v1/responses", {
       method: "POST",
     });
-    const reader = response.body?.getReader();
-    expect(reader).toBeDefined();
+    const itemsPromise = (async () => {
+      const items = [];
+      for await (const item of Stream.fromSSEResponse(response, new AbortController())) {
+        items.push(item);
+      }
+      return items;
+    })();
 
-    const firstRead = await Promise.race([
-      reader!.read(),
+    const items = await Promise.race([
+      itemsPromise,
       new Promise<"timeout">((resolve) => setTimeout(() => resolve("timeout"), 200)),
     ]);
 
-    expect(firstRead).not.toBe("timeout");
-    if (firstRead === "timeout") {
+    expect(items).not.toBe("timeout");
+    if (items === "timeout") {
       return;
     }
-    expect(firstRead.done).toBe(false);
-    expect(new TextDecoder().decode(firstRead.value)).toBe('data: {"ok": true}\n\n');
+    expect(items).toEqual([{ ok: true }]);
   });
 
   describe("long retry-after handling", () => {
