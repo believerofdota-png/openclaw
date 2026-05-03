@@ -85,6 +85,7 @@ type DispatchInboundParams = {
     sendFinalReply: (payload: ReplyPayload) => boolean | Promise<boolean>;
   };
   replyOptions?: {
+    onReplyStart?: () => Promise<void> | void;
     onReasoningStream?: () => Promise<void> | void;
     onReasoningEnd?: () => Promise<void> | void;
     onToolStart?: (payload: { name?: string }) => Promise<void> | void;
@@ -175,6 +176,7 @@ vi.mock("openclaw/plugin-sdk/reply-runtime", () => ({
   },
   createReplyDispatcherWithTyping: (opts: {
     deliver: (payload: unknown, info: { kind: string }) => Promise<void> | void;
+    onReplyStart?: () => Promise<void> | void;
   }) => ({
     dispatcher: {
       sendToolResult: vi.fn(() => true),
@@ -190,7 +192,7 @@ vi.mock("openclaw/plugin-sdk/reply-runtime", () => ({
       getQueuedCounts: vi.fn(() => ({ tool: 0, block: 0, final: 0 })),
       markComplete: vi.fn(),
     },
-    replyOptions: {},
+    replyOptions: { onReplyStart: opts.onReplyStart },
     markDispatchIdle: vi.fn(),
     markRunComplete: vi.fn(),
   }),
@@ -493,6 +495,29 @@ function expectSinglePreviewEdit() {
   );
   expect(deliverDiscordReply).not.toHaveBeenCalled();
 }
+
+describe("processDiscordMessage typing feedback", () => {
+  it("reuses accepted typing feedback for the reply dispatcher", async () => {
+    const replyTypingFeedback = {
+      onReplyStart: vi.fn(async () => {}),
+      onIdle: vi.fn(),
+      onCleanup: vi.fn(),
+      updateChannelId: vi.fn(),
+      getChannelId: vi.fn(() => "c1"),
+    };
+    const ctx = await createBaseContext({ replyTypingFeedback });
+    dispatchInboundMessage.mockImplementationOnce(async (params?: DispatchInboundParams) => {
+      await params?.replyOptions?.onReplyStart?.();
+      return createNoQueuedDispatchResult();
+    });
+
+    await runProcessDiscordMessage(ctx);
+
+    expect(replyTypingFeedback.updateChannelId).toHaveBeenCalledWith("c1");
+    expect(replyTypingFeedback.onReplyStart).toHaveBeenCalledTimes(1);
+    expect(replyTypingFeedback.onCleanup).toHaveBeenCalledTimes(1);
+  });
+});
 
 describe("processDiscordMessage ack reactions", () => {
   it("skips ack reactions for group-mentions when mentions are not required", async () => {

@@ -16,7 +16,10 @@ import {
 import { buildDiscordInboundJob } from "./inbound-job.js";
 import type { DiscordMessageEvent, DiscordMessageHandler } from "./listeners.js";
 import { applyImplicitReplyBatchGate } from "./message-handler.batch-gate.js";
-import type { DiscordMessagePreflightParams } from "./message-handler.preflight.types.js";
+import type {
+  DiscordMessagePreflightContext,
+  DiscordMessagePreflightParams,
+} from "./message-handler.preflight.types.js";
 import {
   createDiscordMessageRunQueue,
   type DiscordMessageRunQueueTestingHooks,
@@ -26,10 +29,15 @@ import {
   resolveDiscordMessageChannelId,
   resolveDiscordMessageText,
 } from "./message-utils.js";
+import {
+  createDiscordReplyTypingFeedback,
+  type DiscordReplyTypingFeedback,
+} from "./reply-typing-feedback.js";
 import type { DiscordMonitorStatusSink } from "./status.js";
 
 type PreflightDiscordMessage =
   typeof import("./message-handler.preflight.js").preflightDiscordMessage;
+type CreateDiscordReplyTypingFeedback = typeof createDiscordReplyTypingFeedback;
 
 type DiscordMessageHandlerParams = Omit<
   DiscordMessagePreflightParams,
@@ -42,6 +50,7 @@ type DiscordMessageHandlerParams = Omit<
 
 type DiscordMessageHandlerTestingHooks = DiscordMessageRunQueueTestingHooks & {
   preflightDiscordMessage?: PreflightDiscordMessage;
+  createReplyTypingFeedback?: CreateDiscordReplyTypingFeedback;
 };
 
 let messagePreflightRuntimePromise:
@@ -51,6 +60,40 @@ let messagePreflightRuntimePromise:
 async function loadMessagePreflightRuntime() {
   messagePreflightRuntimePromise ??= import("./message-handler.preflight.js");
   return await messagePreflightRuntimePromise;
+}
+
+function shouldSkipInitialTypingSignal(createFeedback?: CreateDiscordReplyTypingFeedback): boolean {
+  return !createFeedback && Boolean(process.env.VITEST || process.env.NODE_ENV === "test");
+}
+
+function startAcceptedTypingFeedback(params: {
+  ctx: DiscordMessagePreflightContext;
+  createFeedback?: CreateDiscordReplyTypingFeedback;
+}): DiscordReplyTypingFeedback | undefined {
+  const { ctx, createFeedback } = params;
+  if (shouldSkipInitialTypingSignal(createFeedback) || ctx.abortSignal?.aborted) {
+    return undefined;
+  }
+  if (ctx.replyTypingFeedback) {
+    void ctx.replyTypingFeedback.onReplyStart().catch((err) => {
+      ctx.runtime.error?.(danger(`discord accepted typing failed: ${String(err)}`));
+    });
+    return ctx.replyTypingFeedback;
+  }
+  const replyTypingFeedback = (createFeedback ?? createDiscordReplyTypingFeedback)({
+    cfg: ctx.cfg,
+    token: ctx.token,
+    accountId: ctx.accountId,
+    channelId: ctx.messageChannelId,
+    log: (message) => {
+      ctx.runtime.error?.(danger(message));
+    },
+  });
+  ctx.replyTypingFeedback = replyTypingFeedback;
+  void replyTypingFeedback.onReplyStart().catch((err) => {
+    ctx.runtime.error?.(danger(`discord accepted typing failed: ${String(err)}`));
+  });
+  return replyTypingFeedback;
 }
 
 export type DiscordMessageHandlerWithLifecycle = DiscordMessageHandler & {
@@ -152,6 +195,10 @@ export function createDiscordMessageHandler(
             await commitDiscordInboundReplay({ replayKeys, replayGuard });
             return;
           }
+          startAcceptedTypingFeedback({
+            ctx,
+            createFeedback: params.__testing?.createReplyTypingFeedback,
+          });
           applyImplicitReplyBatchGate(ctx, params.replyToMode, false);
           messageRunQueue.enqueue(buildDiscordInboundJob(ctx, { replayKeys }));
           return;
@@ -201,6 +248,10 @@ export function createDiscordMessageHandler(
           await commitDiscordInboundReplay({ replayKeys, replayGuard });
           return;
         }
+        startAcceptedTypingFeedback({
+          ctx,
+          createFeedback: params.__testing?.createReplyTypingFeedback,
+        });
         applyImplicitReplyBatchGate(ctx, params.replyToMode, true);
         if (entries.length > 1) {
           const ids = entries.map((entry) => entry.data.message?.id).filter(isNonEmptyString);
