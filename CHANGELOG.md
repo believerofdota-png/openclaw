@@ -111,6 +111,7 @@ Docs: https://docs.openclaw.ai
 
 ### Fixes
 
+- Feishu/config: add `blockStreaming` (boolean) to the strict Feishu channel config schema at top-level and per-account scope, so `config.patch channels.feishu.blockStreaming true` and `openclaw config set` are accepted instead of rejected as an unknown property. The flag is documented in `docs/channels/feishu.md` and `docs/gateway/config-agents.md` and consumed by the shared `resolveChannelStreamingBlockEnabled()` helper. (#75555)
 - Codex/app-server: resolve managed binaries from bundled `dist` chunks and from the `@openai/codex` package bin when installs do not provide a nearby `.bin/codex` shim, avoiding false missing-binary startup failures.
 - Plugins/ClawHub: use the ClawHub artifact resolver response as the install decision before downloading, keeping legacy ZIP fallback and future ClawPack npm-pack installs on the same explicit resolver path. Thanks @vincentkoc.
 - Plugins/ClawHub: keep bare plugin package specs on npm for the launch cutover and reserve ClawHub resolution for explicit `clawhub:` specs until ClawHub pack readiness is deployed. Thanks @vincentkoc.
